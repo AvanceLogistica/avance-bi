@@ -12755,6 +12755,14 @@ function hepPagina(){
       ${card("🚨", "#D0021B", `Acima de ${HEP_LIMITE/60} h`, acima, acima ? "colaboradores no mês" : "ninguém passou do limite", acima ? "var(--red)" : "var(--green)")}
     </div>
 
+    <div class="panel" style="margin-bottom:16px;">
+      <h3>📈 Horas extras mês a mês</h3>
+      <div class="hint">Todas as competências importadas · Extra 50% e 100% empilhadas, com o total em cima. Clique numa barra para abrir o mês.</div>
+      <div class="chart-wrap" style="height:300px;"><canvas id="ch-hep-mes"></canvas></div>
+      ${comps.length > 1 ? (() => { const ms = comps.slice().reverse().map(m=>({ m, t:hepDoMes(m).reduce((a,c)=>a+hepTot(c),0) })), max = ms.reduce((a,x)=>x.t>a.t?x:a), min = ms.reduce((a,x)=>x.t<a.t?x:a), med = ms.reduce((a,x)=>a+x.t,0)/ms.length;
+        return `<div class="chart-insight">Média de <b>${hepH(med)}</b> por mês em ${ms.length} meses. Maior: <b>${hepNomeMes(max.m)}</b> (${hepH(max.t)}) · menor: <b>${hepNomeMes(min.m)}</b> (${hepH(min.t)}).</div>`; })() : ""}
+    </div>
+
     <div class="grid-2">
       <div class="panel"><h3>📆 Horas extras por semana</h3><div class="hint">Semanas de segunda a domingo, dentro do período do relatório</div>
         <div class="chart-wrap" style="height:270px;"><canvas id="ch-hep-sem"></canvas></div></div>
@@ -12831,6 +12839,22 @@ function hepGraficos(){
   const ls = hepDoMes(); if(!ls.length) return;
   const hh = (m) => +(m/60).toFixed(1), rotH = (v) => `${Math.round(v).toLocaleString("pt-BR")}h`;
   const eixo = { grid:{ color:COLORS.grid }, border:{ display:false }, ticks:{ callback:(v)=>v+"h", color:COLORS.inkSoft } };
+  // mês a mês: todas as competências, 50% + 100% empilhadas; a do mês aberto em cor cheia
+  const MS = hepComps().slice().reverse().map(m=>{ const L = hepDoMes(m); return { m, e50:L.reduce((a,c)=>a+c.e50,0), e100:L.reduce((a,c)=>a+c.e100,0), n:L.length }; });
+  const apaga = (cor, i) => MS[i].m === HEP_COMP ? cor : cor + "8C";
+  mkChart("ch-hep-mes", { type:"bar",
+    data:{ labels:MS.map(x=>hepNomeMes(x.m)), datasets:[
+      { label:"Extra 50%", data:MS.map(x=>hh(x.e50)), backgroundColor:MS.map((_,i)=>apaga("#E1971F", i)), stack:"a", borderRadius:3, maxBarThickness:64,
+        datalabels:{ display:(c)=>c.dataset.data[c.dataIndex] >= 150, color:"#fff", font:{ size:11, weight:800 }, formatter:rotH } },
+      { label:"Extra 100%", data:MS.map(x=>hh(x.e100)), backgroundColor:MS.map((_,i)=>apaga("#D0021B", i)), stack:"a", borderRadius:3, maxBarThickness:64,
+        datalabels:{ labels:{ v:{ display:(c)=>c.dataset.data[c.dataIndex] >= 150, color:"#fff", font:{ size:11, weight:800 }, formatter:rotH },
+          t:{ display:true, anchor:"end", align:"end", offset:4, color:COLORS.ink, font:{ size:12.5, weight:800 }, formatter:(_v,c)=>hepH(MS[c.dataIndex].e50 + MS[c.dataIndex].e100) } } } } ] },
+    options:{ responsive:true, maintainAspectRatio:false, layout:{ padding:{ top:26 } },
+      onClick:(_e, el)=>{ if(el.length) hepSetComp(MS[el[0].index].m); },
+      plugins:{ legend:{ position:"bottom", labels:{ boxWidth:10, usePointStyle:true, pointStyle:"rectRounded" } },
+        tooltip:{ mode:"index", intersect:false, callbacks:{ label:(c)=>` ${c.dataset.label}: ${hepH(MS[c.dataIndex][c.datasetIndex ? "e100" : "e50"])}`,
+          footer:(its)=>{ const x = MS[its[0].dataIndex]; return `Total: ${hepH(x.e50 + x.e100)} · ${x.n} colaboradores · média ${hepH(x.n ? (x.e50+x.e100)/x.n : 0)}`; } } } },
+      scales:{ x:{ stacked:true, grid:{ display:false }, ticks:{ font:{ size:12, weight:700 }, color:COLORS.ink } }, y:{ stacked:true, beginAtZero:true, ...eixo } } } });
   const sem = hepSemanas(ls);
   mkChart("ch-hep-sem", { type:"bar",
     data:{ labels:sem.map(w=>`${hepDM(w.ini)} a ${hepDM(w.fim)}`), datasets:[{ label:"Horas extras", data:sem.map(w=>hh(w.min)), backgroundColor:"#2F5DA8", borderRadius:5, maxBarThickness:70,
