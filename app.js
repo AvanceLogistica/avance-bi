@@ -12680,13 +12680,21 @@ window.hepImportar = async (idInput) => {
   }finally{ HEP_IMPORTANDO = false; if(inp) inp.value = ""; }
 };
 
-window.hepSetComp = (m) => { HEP_COMP = m; HEP_SEL = null; navigate("horaextra"); };
+window.hepSetComp = (m) => { HEP_COMP = m; const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y); };
 window.hepVer = (mat) => { HEP_SEL = mat; navigate("horaextra"); document.getElementById("hep-consulta")?.scrollIntoView({ behavior:"smooth", block:"start" }); };
-window.hepFecharConsulta = () => { HEP_SEL = null; navigate("horaextra"); };
+window.hepFecharConsulta = () => hepLimparFoco();
 window.hepOrdenar = (k) => { HEP_ORDEM = k; navigate("horaextra"); };
 window.hepFiltrar = (t) => { HEP_BUSCA = t; const q = nfSemAcento(t);
   document.querySelectorAll("#hep-tab tbody tr").forEach(tr=>{ tr.style.display = !q || nfSemAcento(tr.dataset.busca).includes(q) ? "" : "none"; }); };
-window.hepBuscarColab = (v) => { const c = hepDoMes().find(x=>`${x.nome} (${x.matricula})`===v || x.matricula===v.trim()); if(c) hepVer(c.matricula); };
+window.hepBuscarColab = (v) => { v = String(v||"").trim(); if(!v){ hepLimparFoco(); return; }
+  const q = nfSemAcento(v), todos = [...new Map(HEP.lista.map(x=>[x.matricula, x])).values()];
+  const parc = todos.filter(x=>nfSemAcento(x.nome).includes(q));
+  const c = todos.find(x=>`${x.nome} (${x.matricula})`===v || x.matricula===v) || (parc.length === 1 ? parc[0] : null);
+  if(!c){ toast("Escolha um nome da lista."); return; }
+  HEP_SEL = c.matricula; HEP_BUSCA = ""; const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y); };
+window.hepLimparFoco = () => { HEP_SEL = null; HEP_BUSCA = ""; const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y); };
+// colaborador em foco (filtro): os cartões e os gráficos passam a mostrar só ele
+function hepFoco(ls){ if(!HEP_SEL) return null; const r = HEP.lista.find(x=>x.matricula===HEP_SEL); return r ? { mat:HEP_SEL, nome:r.nome, c:ls.find(x=>x.matricula===HEP_SEL) || null } : null; }
 window.hepExcel = () => {
   if(typeof XLSX === "undefined"){ toast("⚠ Biblioteca do Excel não carregou."); return; }
   const ls = hepDoMes(), wb = XLSX.utils.book_new(), hh = (m) => +(m/60).toFixed(2);
@@ -12727,15 +12735,18 @@ function hepPagina(){
   const ls = hepDoMes(), ant = comps[comps.indexOf(HEP_COMP)+1], lsAnt = ant ? hepDoMes(ant) : [];
   const per = ls.reduce((a,r)=>({ ini:!a.ini || r.periodo_ini < a.ini ? r.periodo_ini : a.ini, fim:!a.fim || r.periodo_fim > a.fim ? r.periodo_fim : a.fim }), {});
   const s = (L, k) => L.reduce((t,c)=>t+(typeof k==="function" ? k(c) : (c[k]||0)), 0);
-  const tot = s(ls, hepTot), totAnt = s(lsAnt, hepTot), e50 = s(ls,"e50"), e100 = s(ls,"e100"), adi = s(ls,"a50") + s(ls,"a100");
-  const acima = ls.filter(c=>hepTot(c) >= HEP_LIMITE).length, media = ls.length ? tot/ls.length : 0;
+  const F = hepFoco(ls), base = F ? (F.c ? [F.c] : []) : ls, baseAnt = F ? lsAnt.filter(c=>c.matricula===F.mat) : lsAnt;
+  const totEq = s(ls, hepTot);
+  const tot = s(base, hepTot), totAnt = s(baseAnt, hepTot), e50 = s(base,"e50"), e100 = s(base,"e100"), adi = s(base,"a50") + s(base,"a100");
+  const acima = ls.filter(c=>hepTot(c) >= HEP_LIMITE).length, media = ls.length ? totEq/ls.length : 0;
+  const diasF = F && F.c ? F.c.dias.filter(d=>d.total) : [];
   const varP = (a, b) => b ? `<span class="${a>b?"up":"down"}" style="font-weight:700;">${a>b?"▲":"▼"} ${Math.abs((a-b)/b*100).toFixed(0)}%</span> vs ${hepNomeMes(ant)}` : "";
   const card = (ic, cor, rot, val, sub, corVal) => `<div class="bl-card"><div class="bl-card-top"><span class="bl-cic" style="--c:${cor}">${ic}</span><span class="bl-lbl">${rot}</span></div>
     <div class="bl-val sm" ${corVal ? `style="color:${corVal}"` : ""}>${val}</div><div class="bl-sub">${sub}</div></div>`;
   const ord = { total:(a,b)=>hepTot(b)-hepTot(a), e100:(a,b)=>b.e100-a.e100, nome:(a,b)=>a.nome.localeCompare(b.nome), adi:(a,b)=>(b.a50+b.a100)-(a.a50+a.a100) }[HEP_ORDEM] || ((a,b)=>hepTot(b)-hepTot(a));
   const tabela = [...ls].sort(ord);
   const rank = [...ls].sort((a,b)=>hepTot(b)-hepTot(a)), pos = Object.fromEntries(rank.map((c,i)=>[c.matricula, i+1]));
-  const top10 = rank.slice(0,10), pctTop = tot ? s(top10, hepTot)/tot*100 : 0;
+  const top10 = rank.slice(0,10);
   const th = (k, t) => `<th class="num" style="cursor:pointer; white-space:nowrap;" onclick="hepOrdenar('${k}')">${t}${HEP_ORDEM===k?" ▼":""}</th>`;
   return cab + `
     <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:10px; flex-wrap:wrap; margin:-6px 0 14px;">
@@ -12743,36 +12754,45 @@ function hepPagina(){
         <label class="frota-data">Competência <select onchange="hepSetComp(this.value)">${comps.map(m=>`<option value="${m}" ${m===HEP_COMP?"selected":""}>${hepNomeMes(m)}</option>`).join("")}</select></label>
         <span class="hint" style="margin:0 0 6px;">Período do relatório: <b>${fmtDataBR(per.ini)} a ${fmtDataBR(per.fim)}</b></span>
       </div>
-      <div style="display:flex; gap:8px;">${importar("hep-file", "📥 Importar PDF do ponto")}<button class="os-btn" onclick="hepExcel()">📊 Exportar Excel</button></div>
+      <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
+        <label class="frota-data">👤 Colaborador <input list="hep-nomes" placeholder="Todos — digite um nome" value="${F ? osEsc(`${F.nome} (${F.mat})`) : ""}" onchange="hepBuscarColab(this.value)" style="min-width:250px;">
+          <datalist id="hep-nomes">${[...new Map(HEP.lista.map(x=>[x.matricula, x])).values()].sort((a,b)=>a.nome.localeCompare(b.nome)).map(x=>`<option value="${osEsc(`${x.nome} (${x.matricula})`)}">`).join("")}</datalist></label>
+        ${importar("hep-file", "📥 Importar PDF do ponto")}<button class="os-btn" onclick="hepExcel()">📊 Exportar Excel</button></div>
     </div>
+    ${F ? `<div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; background:#EEF3FB; border:1px solid #C8D6EE; border-left:6px solid #2F5DA8; border-radius:12px; padding:10px 16px; margin-bottom:14px;">
+      <div>👤 Mostrando nos cartões e gráficos: <b>${osEsc(F.nome)}</b> <span class="hint" style="display:inline; margin:0;">matrícula ${F.mat}</span>
+        ${F.c ? ` · <b>${pos[F.mat]}º</b> de ${ls.length} no mês · ${totEq ? (hepTot(F.c)/totEq*100).toFixed(1).replace(".",",") : 0}% das horas da equipe` : ` · <b style="color:var(--green);">sem hora extra em ${hepNomeMes(HEP_COMP)}</b>`}</div>
+      <button class="os-btn" onclick="hepLimparFoco()">✕ Ver todos</button></div>` : ""}
 
     <div class="bl-cards" style="grid-template-columns:repeat(auto-fit, minmax(min(160px,100%),1fr));">
-      ${card("⏱️", "#2F5DA8", "Total de horas extras", hepH(tot), varP(tot, totAnt) || `${ls.length} colaboradores`)}
+      ${card("⏱️", "#2F5DA8", F ? "Horas extras dele" : "Total de horas extras", hepH(tot), varP(tot, totAnt) || (F ? `de ${hepH(totEq)} da equipe` : `${ls.length} colaboradores`), F && tot >= HEP_LIMITE ? "var(--red)" : "")}
       ${card("🕐", "#E1971F", "Extra 50%", hepH(e50), `${tot ? (e50/tot*100).toFixed(0) : 0}% do total`)}
       ${card("📅", "#D0021B", "Extra 100%", hepH(e100), `${tot ? (e100/tot*100).toFixed(0) : 0}% do total · domingos e feriados`)}
       ${card("🌙", "#5B4BB5", "Adicional noturno", hepH(adi), "sobre as horas extras")}
-      ${card("👷", "#1C9A6C", "Média por colaborador", hepH(media), `${ls.length} colaboradores com extra`)}
-      ${card("🚨", "#D0021B", `Acima de ${HEP_LIMITE/60} h`, acima, acima ? "colaboradores no mês" : "ninguém passou do limite", acima ? "var(--red)" : "var(--green)")}
+      ${F ? card("👷", "#1C9A6C", "Média por dia com extra", hepH(diasF.length ? tot/diasF.length : 0), `${diasF.length} dias · equipe: ${hepH(media)} por pessoa no mês`)
+          : card("👷", "#1C9A6C", "Média por colaborador", hepH(media), `${ls.length} colaboradores com extra`)}
+      ${F ? card("🏆", "#D0021B", "Posição no ranking", F.c ? `${pos[F.mat]}º` : "—", F.c ? `de ${ls.length} colaboradores${tot >= HEP_LIMITE ? ` · <b style="color:var(--red)">acima de ${HEP_LIMITE/60} h</b>` : ""}` : "sem hora extra no mês", F.c && tot >= HEP_LIMITE ? "var(--red)" : "")
+          : card("🚨", "#D0021B", `Acima de ${HEP_LIMITE/60} h`, acima, acima ? "colaboradores no mês" : "ninguém passou do limite", acima ? "var(--red)" : "var(--green)")}
     </div>
 
     <div class="panel" style="margin-bottom:16px;">
-      <h3>📈 Horas extras mês a mês</h3>
+      <h3>📈 Horas extras mês a mês${F ? ` — ${osEsc(F.nome)}` : ""}</h3>
       <div class="hint">Todas as competências importadas · Extra 50% e 100% empilhadas, com o total em cima. Clique numa barra para abrir o mês.</div>
       <div class="chart-wrap" style="height:300px;"><canvas id="ch-hep-mes"></canvas></div>
-      ${comps.length > 1 ? (() => { const ms = comps.slice().reverse().map(m=>({ m, t:hepDoMes(m).reduce((a,c)=>a+hepTot(c),0) })), max = ms.reduce((a,x)=>x.t>a.t?x:a), min = ms.reduce((a,x)=>x.t<a.t?x:a), med = ms.reduce((a,x)=>a+x.t,0)/ms.length;
+      ${comps.length > 1 ? (() => { const ms = comps.slice().reverse().map(m=>({ m, t:hepDoMes(m).filter(c=>!F || c.matricula===F.mat).reduce((a,c)=>a+hepTot(c),0) })), max = ms.reduce((a,x)=>x.t>a.t?x:a), min = ms.reduce((a,x)=>x.t<a.t?x:a), med = ms.reduce((a,x)=>a+x.t,0)/ms.length;
         return `<div class="chart-insight">Média de <b>${hepH(med)}</b> por mês em ${ms.length} meses. Maior: <b>${hepNomeMes(max.m)}</b> (${hepH(max.t)}) · menor: <b>${hepNomeMes(min.m)}</b> (${hepH(min.t)}).</div>`; })() : ""}
     </div>
 
     <div class="grid-2">
-      <div class="panel"><h3>📆 Horas extras por semana</h3><div class="hint">Semanas de segunda a domingo, dentro do período do relatório</div>
+      <div class="panel"><h3>📆 Horas extras por semana${F ? ` — ${osEsc(F.nome)}` : ""}</h3><div class="hint">Semanas de segunda a domingo, dentro do período do relatório</div>
         <div class="chart-wrap" style="height:270px;"><canvas id="ch-hep-sem"></canvas></div></div>
-      <div class="panel"><h3>📊 Horas extras por dia</h3><div class="hint">Sábados, domingos e feriados em vermelho: é onde entra a hora 100%</div>
+      <div class="panel"><h3>📊 Horas extras por dia${F ? ` — ${osEsc(F.nome)}` : ""}</h3><div class="hint">Sábados, domingos e feriados em vermelho: é onde entra a hora 100%</div>
         <div class="chart-wrap" style="height:270px;"><canvas id="ch-hep-dia"></canvas></div></div>
     </div>
 
     <div class="panel" style="margin-bottom:16px;">
       <h3>🏆 Os 10 colaboradores com mais horas extras</h3>
-      <div class="hint">Juntos somam <b>${hepH(s(top10, hepTot))}</b> (${pctTop.toFixed(0)}% do total). Clique na barra para ver o extrato.</div>
+      <div class="hint">Juntos somam <b>${hepH(s(top10, hepTot))}</b> (${totEq ? (s(top10, hepTot)/totEq*100).toFixed(0) : 0}% do total). Clique na barra para ver o extrato.${F && F.c ? (pos[F.mat] <= 10 ? ` <b>${osEsc(F.nome)}</b> está destacado.` : ` <b>${osEsc(F.nome)}</b> aparece embaixo, na posição ${pos[F.mat]}º.`) : ""}</div>
       <div class="chart-wrap" style="height:360px;"><canvas id="ch-hep-top"></canvas></div>
     </div>
 
@@ -12781,7 +12801,7 @@ function hepPagina(){
     <div class="panel">
       <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:10px; flex-wrap:wrap;">
         <div><h3 style="margin:0;">🔎 Consulta por colaborador</h3><div class="hint">Clique no nome para ver o extrato dia a dia. Clique no título da coluna para ordenar.</div></div>
-        <input type="search" placeholder="Buscar nome ou matrícula" value="${osEsc(HEP_BUSCA)}" oninput="hepFiltrar(this.value)" style="padding:8px 12px; border:1px solid var(--line); border-radius:8px; min-width:240px; font-family:inherit;">
+        <input type="search" list="hep-nomes" placeholder="Buscar nome ou matrícula" value="${osEsc(HEP_BUSCA)}" oninput="hepFiltrar(this.value)" onchange="if(/\(\d{8}\)$/.test(this.value)) hepBuscarColab(this.value)" style="padding:8px 12px; border:1px solid var(--line); border-radius:8px; min-width:240px; font-family:inherit;">
       </div>
       <div style="overflow-x:auto; margin-top:10px;"><table class="nf-tab" id="hep-tab">
         <thead><tr><th>#</th><th style="cursor:pointer;" onclick="hepOrdenar('nome')">Colaborador${HEP_ORDEM==="nome"?" ▼":""}</th><th class="num">50%</th>${th("e100","100%")}${th("total","Total")}${th("adi","Adic. noturno")}<th class="num">Dias</th><th class="num">Maior dia</th></tr></thead>
@@ -12837,10 +12857,11 @@ function hepConsulta(mat, ls, pos){
 function hepGraficos(){
   if(!HEP.carregado || !HEP_COMP) return;
   const ls = hepDoMes(); if(!ls.length) return;
+  const F = hepFoco(ls), base = F ? (F.c ? [F.c] : []) : ls;
   const hh = (m) => +(m/60).toFixed(1), rotH = (v) => `${Math.round(v).toLocaleString("pt-BR")}h`;
   const eixo = { grid:{ color:COLORS.grid }, border:{ display:false }, ticks:{ callback:(v)=>v+"h", color:COLORS.inkSoft } };
   // mês a mês: todas as competências, 50% + 100% empilhadas; a do mês aberto em cor cheia
-  const MS = hepComps().slice().reverse().map(m=>{ const L = hepDoMes(m); return { m, e50:L.reduce((a,c)=>a+c.e50,0), e100:L.reduce((a,c)=>a+c.e100,0), n:L.length }; });
+  const MS = hepComps().slice().reverse().map(m=>{ const L = hepDoMes(m).filter(c=>!F || c.matricula===F.mat); return { m, e50:L.reduce((a,c)=>a+c.e50,0), e100:L.reduce((a,c)=>a+c.e100,0), n:L.length }; });
   const apaga = (cor, i) => MS[i].m === HEP_COMP ? cor : cor + "8C";
   mkChart("ch-hep-mes", { type:"bar",
     data:{ labels:MS.map(x=>hepNomeMes(x.m)), datasets:[
@@ -12853,35 +12874,37 @@ function hepGraficos(){
       onClick:(_e, el)=>{ if(el.length) hepSetComp(MS[el[0].index].m); },
       plugins:{ legend:{ position:"bottom", labels:{ boxWidth:10, usePointStyle:true, pointStyle:"rectRounded" } },
         tooltip:{ mode:"index", intersect:false, callbacks:{ label:(c)=>` ${c.dataset.label}: ${hepH(MS[c.dataIndex][c.datasetIndex ? "e100" : "e50"])}`,
-          footer:(its)=>{ const x = MS[its[0].dataIndex]; return `Total: ${hepH(x.e50 + x.e100)} · ${x.n} colaboradores · média ${hepH(x.n ? (x.e50+x.e100)/x.n : 0)}`; } } } },
+          footer:(its)=>{ const x = MS[its[0].dataIndex]; return F ? `Total: ${hepH(x.e50 + x.e100)}${x.n ? "" : " (sem hora extra)"}` : `Total: ${hepH(x.e50 + x.e100)} · ${x.n} colaboradores · média ${hepH(x.n ? (x.e50+x.e100)/x.n : 0)}`; } } } },
       scales:{ x:{ stacked:true, grid:{ display:false }, ticks:{ font:{ size:12, weight:700 }, color:COLORS.ink } }, y:{ stacked:true, beginAtZero:true, ...eixo } } } });
-  const sem = hepSemanas(ls);
+  const sem = hepSemanas(base);
   mkChart("ch-hep-sem", { type:"bar",
     data:{ labels:sem.map(w=>`${hepDM(w.ini)} a ${hepDM(w.fim)}`), datasets:[{ label:"Horas extras", data:sem.map(w=>hh(w.min)), backgroundColor:"#2F5DA8", borderRadius:5, maxBarThickness:70,
       datalabels:{ display:true, anchor:"end", align:"end", color:COLORS.ink, font:{ size:12, weight:800 }, formatter:rotH } }] },
     options:{ responsive:true, maintainAspectRatio:false, layout:{ padding:{ top:24 } }, plugins:{ legend:{ display:false },
-      tooltip:{ callbacks:{ label:(c)=>` ${hepH(sem[c.dataIndex].min)} · ${sem[c.dataIndex].pessoas.size} colaboradores` } } },
+      tooltip:{ callbacks:{ label:(c)=>` ${hepH(sem[c.dataIndex].min)}${F ? "" : ` · ${sem[c.dataIndex].pessoas.size} colaboradores`}` } } },
       scales:{ y:{ beginAtZero:true, ...eixo }, x:{ grid:{ display:false }, ticks:{ font:{ size:11.5, weight:700 }, color:COLORS.ink } } } } });
-  const dia = hepPorDia(ls), fds = (d) => [0,6].includes(hepDow(d));
+  const dia = hepPorDia(base), fds = (d) => [0,6].includes(hepDow(d));
   // vermelho: sábado, domingo ou feriado (dia útil com média acima de 5 h por colaborador)
   mkChart("ch-hep-dia", { type:"bar",
     data:{ labels:dia.map(([d])=>d.slice(8,10)), datasets:[{ label:"Horas extras", data:dia.map(([,m])=>hh(m)),
-      backgroundColor:dia.map(([d,m])=>fds(d) || m/ls.length > 300 ? COLORS.red : "#9DB3DA"), borderRadius:3 }] },
+      backgroundColor:dia.map(([d,m])=>fds(d) || (!F && m/ls.length > 300) ? COLORS.red : "#9DB3DA"), borderRadius:3 }] },
     options:{ responsive:true, maintainAspectRatio:false, plugins:{ legend:{ display:false },
       tooltip:{ callbacks:{ title:(its)=>{ const d = dia[its[0].dataIndex][0]; return `${HEP_SEM[hepDow(d)]} ${fmtDataBR(d)}`; }, label:(c)=>` ${hepH(dia[c.dataIndex][1])}` } } },
       scales:{ y:{ beginAtZero:true, ...eixo }, x:{ grid:{ display:false }, ticks:{ autoSkip:false, maxRotation:0, font:{ size:10 }, color:COLORS.inkSoft } } } } });
-  const top = [...ls].sort((a,b)=>hepTot(b)-hepTot(a)).slice(0,10);
+  const rk = [...ls].sort((a,b)=>hepTot(b)-hepTot(a)), top = rk.slice(0,10);
+  const posF = F && F.c ? rk.indexOf(F.c) : -1; if(posF >= 10) top.push(F.c);   // fora do top 10: entra embaixo
+  const cor = (c, i) => !F ? c : top[i].matricula === F.mat ? c : c + "40";
   mkChart("ch-hep-top", { type:"bar",
-    data:{ labels:top.map(c=>c.nome), datasets:[
-      { label:"Extra 50%", data:top.map(c=>hh(c.e50)), backgroundColor:"#E1971F", stack:"a", borderRadius:3, datalabels:{ display:(c)=>c.dataset.data[c.dataIndex] >= 12, color:"#fff", font:{ size:11, weight:800 }, formatter:rotH } },
-      { label:"Extra 100%", data:top.map(c=>hh(c.e100)), backgroundColor:COLORS.red, stack:"a", borderRadius:3,
+    data:{ labels:top.map((c,i)=>i >= 10 ? `${rk.indexOf(c)+1}º ${c.nome}` : c.nome), datasets:[
+      { label:"Extra 50%", data:top.map(c=>hh(c.e50)), backgroundColor:top.map((_,i)=>cor("#E1971F", i)), stack:"a", borderRadius:3, datalabels:{ display:(c)=>c.dataset.data[c.dataIndex] >= 12, color:"#fff", font:{ size:11, weight:800 }, formatter:rotH } },
+      { label:"Extra 100%", data:top.map(c=>hh(c.e100)), backgroundColor:top.map((_,i)=>cor("#D0021B", i)), stack:"a", borderRadius:3,
         datalabels:{ labels:{ v:{ display:(c)=>c.dataset.data[c.dataIndex] >= 12, color:"#fff", font:{ size:11, weight:800 }, formatter:rotH },
           t:{ display:true, anchor:"end", align:"end", offset:4, color:COLORS.ink, font:{ size:12, weight:800 }, formatter:(_v,c)=>hepH(hepTot(top[c.dataIndex])) } } } } ] },
     options:{ indexAxis:"y", responsive:true, maintainAspectRatio:false, layout:{ padding:{ right:70 } },
       onClick:(_e, el)=>{ if(el.length) hepVer(top[el[0].index].matricula); },
       plugins:{ legend:{ position:"bottom", labels:{ boxWidth:10, usePointStyle:true, pointStyle:"rectRounded" } },
         tooltip:{ mode:"index", callbacks:{ label:(c)=>` ${c.dataset.label}: ${hepH((c.dataIndex!=null ? top[c.dataIndex][c.datasetIndex ? "e100" : "e50"] : 0))}`, footer:(its)=>`Total: ${hepH(hepTot(top[its[0].dataIndex]))}` } } },
-      scales:{ x:{ stacked:true, beginAtZero:true, ...eixo }, y:{ stacked:true, grid:{ display:false }, ticks:{ font:{ size:11.5, weight:700 }, color:COLORS.ink } } } } });
+      scales:{ x:{ stacked:true, beginAtZero:true, ...eixo }, y:{ stacked:true, grid:{ display:false }, ticks:{ font:(c)=>({ size:11.5, weight:F && top[c.index] && top[c.index].matricula===F.mat ? 900 : 700 }), color:(c)=>!F || (top[c.index] && top[c.index].matricula===F.mat) ? COLORS.ink : COLORS.inkSoft } } } } });
 }
 
 // tela Hora Extra: aba Em R$ (planilha) e aba Em horas (PDF do ponto)
