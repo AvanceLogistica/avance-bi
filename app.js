@@ -440,8 +440,8 @@ function insightComposicao(items, nomeKey, valorKey){
 }
 
 /* ---------- Navegação ---------- */
-const pages = ["overview","custos","entrada","entregas","manutencao","diesel","folha","horaextra","compras","atestados","infracoes","acidentes","contaspagar","faturamento","emissaonf","belem","ordens","frota","organograma","rh","quadro","acessos","gerencial","pier"];
-const PAGINAS_SO_DIRETOR = ["custos","gerencial","faturamento","emissaonf","contaspagar","belem","ordens","organograma","rh","acessos"];
+const pages = ["overview","custos","entrada","entregas","manutencao","diesel","folha","horaextra","compras","atestados","infracoes","acidentes","contaspagar","faturamento","emissaonf","belem","ordens","frota","organograma","rh","quadro","acessos","gerencial","pier","kaizen"];
+const PAGINAS_SO_DIRETOR = ["kaizen","custos","gerencial","faturamento","emissaonf","contaspagar","belem","ordens","organograma","rh","acessos"];
 // Perfil "lider": entra no sistema e só enxerga o Status da Frota
 const PAGINAS_LIDER = ["frota"];
 // Perfis que enxergam só uma tela: líder → Status da Frota; monitoramento → Programação de Entregas
@@ -466,6 +466,7 @@ const titles = {
   faturamento: ["Faturamento","Contratos faturados — controle mensal por vencimento e resumo por balsa/viagem"],
   acessos: ["Gestão de Acessos","Libere ou altere o perfil de cada pessoa cadastrada no sistema"],
   belem: ["Operação Belém","Combustível, mão de obra e peças — com DRE do resultado mensal"],
+  kaizen: ["Kaizen","Propostas de melhoria em forma de apresentação"],
   frota: ["Status da Frota","Atividade, motorista e status de cada caminhão no dia"],
   ordens: ["Ordens de Serviço","Pedido, orçamentos, aprovação, execução e pagamento de serviços de manutenção"],
   entregas: ["Entregas","Coletas e entregas — receita, viagens e ranking por motorista, cliente e transportadora"],
@@ -12912,6 +12913,48 @@ renderers.horaextra = () => `<div class="tabs" style="margin-bottom:14px;">
     <button class="tab-btn ${HE_ABA==="reais"?"active":""}" onclick="heSetAba('reais')">💰 Em R$</button>
     <button class="tab-btn ${HE_ABA==="horas"?"active":""}" onclick="heSetAba('horas')">⏱️ Em horas</button></div>` + (HE_ABA === "horas" ? hepPagina() : heRenderReais());
 initCharts.horaextra = () => { if(HE_ABA === "horas") hepGraficos(); else heInitReais(); };
+
+/* -------------------- KAIZEN (apresentação das propostas de melhoria) --------------------
+   Cada lâmina é uma imagem em img/, mostrada como veio (sem alteração). Para incluir uma nova proposta, some um item na lista. */
+const KAIZEN = [
+  { titulo:"Proposta Operacional — 3 Turnos", img:"img/kaizen-3turnos-proposta.png" },
+  { titulo:"Análise de Custo e Justificativa — Ampliação para 3 Turnos", img:"img/kaizen-3turnos-custo.png" },
+];
+let KZ_I = 0;
+function kzIr(i){
+  KZ_I = (i + KAIZEN.length) % KAIZEN.length;
+  const k = KAIZEN[KZ_I], im = document.getElementById("kz-img"); if(!im) return;
+  im.src = k.img; im.alt = k.titulo;
+  document.getElementById("kz-tit").textContent = k.titulo;
+  document.getElementById("kz-n").textContent = `${KZ_I+1} / ${KAIZEN.length}`;
+  document.querySelectorAll(".kz-thumb").forEach((b,j)=>b.classList.toggle("on", j===KZ_I));
+}
+window.kzIr = kzIr;
+window.kzTela = () => { const el = document.getElementById("kz-palco"); if(!el) return;
+  if(document.fullscreenElement) document.exitFullscreen(); else (el.requestFullscreen || el.webkitRequestFullscreen || (()=>{})).call(el); };
+document.addEventListener("keydown", (e) => {
+  if(!document.getElementById("kz-palco") || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  if(e.key==="ArrowRight" || e.key==="PageDown" || e.key===" "){ e.preventDefault(); kzIr(KZ_I+1); }
+  if(e.key==="ArrowLeft" || e.key==="PageUp"){ e.preventDefault(); kzIr(KZ_I-1); }
+});
+renderers.kaizen = () => `
+  <div class="page-head"><h2>💡 Kaizen</h2><p>Propostas de melhoria · use as setas (ou ← → do teclado) para passar e ⛶ para tela cheia</p></div>
+  <div class="kz-palco" id="kz-palco">
+    <div class="kz-topo"><b id="kz-tit">${osEsc(KAIZEN[KZ_I].titulo)}</b><span><span id="kz-n">${KZ_I+1} / ${KAIZEN.length}</span>
+      <button class="kz-bt" onclick="kzTela()" title="Tela cheia">⛶</button></span></div>
+    <div class="kz-area">
+      <button class="kz-seta e" onclick="kzIr(KZ_I-1)" aria-label="Anterior">‹</button>
+      <img id="kz-img" src="${KAIZEN[KZ_I].img}" alt="${osEsc(KAIZEN[KZ_I].titulo)}">
+      <button class="kz-seta d" onclick="kzIr(KZ_I+1)" aria-label="Próxima">›</button>
+    </div>
+  </div>
+  <div class="kz-thumbs">${KAIZEN.map((k,i)=>`<button class="kz-thumb ${i===KZ_I?"on":""}" onclick="kzIr(${i})"><img src="${k.img}" alt="" loading="lazy"><span>${i+1}. ${osEsc(k.titulo)}</span></button>`).join("")}</div>`;
+initCharts.kaizen = () => {
+  // arrastar o dedo para os lados no celular
+  const a = document.querySelector(".kz-area"); if(!a) return; let x0 = null;
+  a.addEventListener("touchstart", (e)=>{ x0 = e.touches[0].clientX; }, { passive:true });
+  a.addEventListener("touchend", (e)=>{ if(x0==null) return; const dx = e.changedTouches[0].clientX - x0; if(Math.abs(dx) > 50) kzIr(KZ_I + (dx < 0 ? 1 : -1)); x0 = null; });
+};
 
 /* -------------------- OPERAÇÃO BELÉM -------------------- */
 renderers.belem = () => {
