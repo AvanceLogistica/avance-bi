@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avance · Rastreio de Caminhões</title>
+<link rel="icon" href="img/tv-logo.png">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="supabase.min.js"></script>
+<script src="supabase-config.js"></script>
+<style>
+:root{
+  --bg:#070C16; --card:#0E1829; --card2:#111D31; --line:rgba(120,160,220,.16);
+  --ink:#F2F5FA; --soft:#9AA8BE; --mute:#62708A;
+  --red:#E3172F; --orange:#F2711C; --green:#22C55E; --blue:#3B82F6; --cyan:#22D3EE; --amber:#F5B921; --gray:#62708A;
+}
+*{ box-sizing:border-box; margin:0; padding:0; }
+html{ font-size:calc(0.52vw + 0.42vh); }
+html,body{ height:100%; background:var(--bg); color:var(--ink); font-family:"Segoe UI", Inter, system-ui, -apple-system, sans-serif; overflow:hidden; }
+body.ocioso{ cursor:none; }
+.tv{ height:100vh; display:grid; grid-template-rows:9vh 1fr; gap:1vh; padding:1.2vh 1vw 1.4vh; }
+
+/* topo */
+.topo{ display:grid; grid-template-columns:auto 1fr auto auto; align-items:center; gap:1.6vw; }
+.topo .logo{ height:7vh; }
+.topo .tit{ border-left:2px solid rgba(255,255,255,.18); padding-left:1.6vw; min-width:0; }
+.topo .tit h1{ font-size:2.6rem; font-weight:900; letter-spacing:.05em; line-height:1; white-space:nowrap; }
+.topo .tit p{ font-size:1.2rem; color:var(--cyan); letter-spacing:.12em; text-transform:uppercase; margin-top:.6vh; font-weight:600; white-space:nowrap; }
+.turno-box{ text-align:right; }
+.turno-box b{ display:block; font-size:2rem; font-weight:900; color:var(--orange); letter-spacing:.03em; }
+.turno-box span{ font-size:1.1rem; color:var(--soft); }
+.relogio{ background:rgba(14,24,41,.85); border:1px solid var(--line); border-radius:1.2vh; padding:.8vh 1.2vw; display:grid; gap:.3vh; min-width:13vw; }
+.relogio .hora{ font-size:2.6rem; font-weight:800; }
+.relogio .vivo{ display:flex; align-items:center; gap:.6vw; font-size:1.1rem; font-weight:600; color:var(--green); }
+.relogio .vivo i{ width:1vh; height:1vh; border-radius:50%; background:currentColor; animation:pulso 2s infinite; }
+.relogio .vivo.erro{ color:var(--red); }
+@keyframes pulso{ 0%{ box-shadow:0 0 0 0 rgba(34,197,94,.6);} 70%{ box-shadow:0 0 0 .9vh rgba(34,197,94,0);} 100%{ box-shadow:0 0 0 0 rgba(34,197,94,0);} }
+
+.corpo{ display:grid; grid-template-columns:minmax(0,1fr) 33vw; gap:1vw; min-height:0; }
+.mapa-wrap{ position:relative; border:1px solid var(--line); border-radius:1.4vh; overflow:hidden; min-height:0; }
+#mapa{ position:absolute; inset:0; background:#0B1322; }
+.legenda{ position:absolute; left:1vw; right:1vw; bottom:1.4vh; z-index:500; background:rgba(7,12,22,.86); border:1px solid var(--line); border-radius:1vh; padding:.7vh 1vw; display:flex; flex-wrap:wrap; justify-content:center; gap:.4vh 1.6vw; font-size:1.1rem; color:var(--soft); }
+.legenda span{ display:flex; align-items:center; gap:.6vw; } .legenda i{ width:1.4vh; height:1.4vh; border-radius:50%; display:inline-block; }
+.sem-local{ position:absolute; left:50%; top:1.4vh; transform:translateX(-50%); z-index:500; background:rgba(245,185,33,.15); border:1px solid rgba(245,185,33,.6); color:#FBD46A; padding:.8vh 1.2vw; border-radius:1vh; font-size:1.15rem; font-weight:600; }
+
+/* marcadores */
+.mk{ position:relative; transform:translate(-50%,-50%); display:flex; flex-direction:column; align-items:center; }
+.mk b{ width:3.6vh; height:3.6vh; border-radius:50%; background:var(--c); border:.3vh solid #fff; color:#fff; font-size:1.4vh; font-weight:900; display:flex; align-items:center; justify-content:center; box-shadow:0 0 0 .5vh color-mix(in srgb, var(--c) 35%, transparent), 0 .4vh 1vh rgba(0,0,0,.6); }
+.mk span{ margin-top:.3vh; background:rgba(7,12,22,.9); border:1px solid var(--c); color:#fff; font-size:1.15vh; font-weight:800; padding:.1vh .5vh; border-radius:.5vh; white-space:nowrap; letter-spacing:.03em; }
+.mk.velho b{ opacity:.55; border-style:dashed; }
+.pt-lb{ transform:translate(-50%,-50%); background:rgba(7,12,22,.92); border:2px solid var(--c); color:#fff; padding:.5vh .8vw; border-radius:1vh; font-size:1.6vh; font-weight:900; white-space:nowrap; text-align:center; letter-spacing:.04em; }
+.pt-lb small{ display:block; font-size:1.2vh; font-weight:700; color:var(--soft); letter-spacing:0; }
+.leaflet-container{ font-family:inherit; }
+.leaflet-control-attribution{ background:rgba(7,12,22,.7) !important; color:var(--mute) !important; font-size:9px; } .leaflet-control-attribution a{ color:var(--soft) !important; }
+
+/* lateral */
+.lado{ display:grid; grid-template-rows:auto auto minmax(0,1fr); gap:1vh; min-height:0; }
+.card{ background:linear-gradient(160deg, var(--card2), var(--card)); border:1px solid var(--line); border-radius:1.4vh; padding:1.2vh 1vw; min-width:0; min-height:0; }
+.card h2{ font-size:1.25rem; font-weight:800; letter-spacing:.05em; text-transform:uppercase; display:flex; align-items:center; gap:.5vw; white-space:nowrap; }
+.card h2 small{ margin-left:auto; font-size:1rem; color:var(--soft); font-weight:600; text-transform:none; letter-spacing:.02em; }
+.kpis{ display:grid; grid-template-columns:1fr 1fr; gap:1vh .8vw; }
+.kp{ background:linear-gradient(160deg, var(--card2), var(--card)); border:1px solid var(--line); border-radius:1.2vh; padding:1vh .9vw; min-width:0; }
+.kp .lb{ font-size:1.05rem; font-weight:800; color:var(--soft); text-transform:uppercase; letter-spacing:.04em; white-space:nowrap; }
+.kp .duo{ display:grid; grid-template-columns:1fr 1fr; gap:.6vw; margin-top:.6vh; }
+.kp .duo div{ min-width:0; }
+.kp .v{ font-size:3.4rem; font-weight:900; line-height:1; font-variant-numeric:tabular-nums; }
+.kp .v small{ font-size:1.3rem; color:var(--soft); font-weight:700; margin-left:.2vw; }
+.kp .s{ font-size:1rem; color:var(--soft); margin-top:.3vh; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.kp.k1{ grid-column:1 / -1; border-color:rgba(242,113,28,.7); box-shadow:inset 0 0 4vh rgba(242,113,28,.08); }
+.kp.k1 .linha3{ display:grid; grid-template-columns:1.1fr 1fr 1fr; gap:.8vw; align-items:end; margin-top:.4vh; }
+.kp.k1 .v{ font-size:5.6rem; }
+.agora{ display:grid; grid-template-columns:repeat(4,1fr); gap:.6vw; margin-top:.8vh; }
+.agora div{ text-align:center; border-radius:1vh; padding:.7vh .2vw; background:rgba(255,255,255,.03); border:1px solid var(--line); border-top:.4vh solid var(--c); }
+.agora b{ display:block; font-size:2.8rem; font-weight:900; line-height:1.05; }
+.agora span{ font-size:.95rem; color:var(--soft); font-weight:700; text-transform:uppercase; letter-spacing:.03em; }
+
+.lista{ display:flex; flex-direction:column; min-height:0; }
+.lista .cab, .lista .ln{ display:grid; grid-template-columns:4.2vh minmax(0,1.25fr) minmax(0,1.6fr) 4.4vw 3vw; gap:.6vw; align-items:center; }
+.lista .cab{ font-size:.95rem; color:var(--mute); font-weight:800; text-transform:uppercase; letter-spacing:.04em; padding:.6vh 0 .4vh; border-bottom:1px solid var(--line); }
+.lista .cab span:nth-child(n+4){ text-align:right; }
+.lista .corpo-l{ flex:1; min-height:0; overflow:hidden; }
+.lista .ln{ padding:.55vh 0; border-bottom:1px solid var(--line); font-size:1.15rem; }
+.lista .ln .n{ width:3.6vh; height:3.6vh; border-radius:50%; background:var(--c); color:#fff; font-weight:900; font-size:1.3vh; display:flex; align-items:center; justify-content:center; }
+.lista .ln .id b{ display:block; font-weight:800; letter-spacing:.03em; } .lista .ln .id span{ display:block; color:var(--soft); font-size:1rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lista .ln .st{ font-weight:700; color:var(--c2, var(--ink)); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.lista .ln .st small{ display:block; color:var(--soft); font-weight:600; font-size:1rem; }
+.lista .ln .tm{ text-align:right; font-weight:800; font-variant-numeric:tabular-nums; }
+.lista .ln .tm.alto{ color:var(--amber); }
+.lista .ln .vg{ text-align:right; font-size:1.6rem; font-weight:900; }
+.lista .pag{ text-align:center; color:var(--mute); font-size:1rem; padding-top:.5vh; }
+.vazio{ color:var(--soft); font-size:1.2rem; padding:2vh 0; text-align:center; line-height:1.5; }
+
+/* login, aviso, configuração */
+.login{ position:fixed; inset:0; background:rgba(7,12,22,.96); display:none; align-items:center; justify-content:center; z-index:2000; }
+.login.on{ display:flex; }
+.login form{ width:min(420px, 92vw); background:var(--card2); border:1px solid var(--line); border-radius:16px; padding:28px; display:grid; gap:12px; text-align:center; font-size:16px; }
+.login img{ height:56px; margin:0 auto; } .login h3{ font-size:20px; }
+.login input{ padding:12px; border-radius:10px; border:1px solid var(--line); background:#0A1220; color:var(--ink); font-size:16px; }
+.login button{ padding:13px; border:0; border-radius:10px; background:var(--red); color:#fff; font-weight:800; font-size:16px; cursor:pointer; }
+.login .err{ color:#FF8C99; min-height:1em; } .login p{ color:var(--soft); font-size:13px; }
+.aviso{ position:fixed; left:50%; bottom:2vh; transform:translateX(-50%); background:rgba(227,23,47,.92); color:#fff; padding:1vh 1.4vw; border-radius:1vh; font-size:1.3rem; font-weight:700; display:none; z-index:1500; }
+.aviso.on{ display:block; }
+.btn-cfg{ position:fixed; right:1vw; bottom:1.6vh; z-index:900; background:rgba(14,24,41,.9); border:1px solid var(--line); color:var(--soft); border-radius:99px; padding:8px 14px; font-size:14px; font-weight:700; cursor:pointer; transition:opacity .3s; }
+body.ocioso .btn-cfg{ opacity:0; }
+.cfg{ position:fixed; inset:0; z-index:1800; background:rgba(7,12,22,.75); display:none; align-items:flex-start; justify-content:center; overflow:auto; padding:30px 12px; font-size:15px; }
+.cfg.on{ display:flex; }
+.cfg .box{ width:min(980px, 100%); background:#0E1829; border:1px solid var(--line); border-radius:16px; padding:22px; display:grid; gap:18px; }
+.cfg h3{ font-size:19px; display:flex; align-items:center; gap:10px; } .cfg h3 button{ margin-left:auto; }
+.cfg h4{ font-size:14px; text-transform:uppercase; letter-spacing:.06em; color:var(--soft); margin-bottom:8px; }
+.cfg p.n{ color:var(--soft); font-size:13.5px; line-height:1.45; margin-top:6px; }
+.cfg table{ width:100%; border-collapse:collapse; } .cfg td, .cfg th{ padding:7px 6px; border-bottom:1px solid var(--line); text-align:left; font-size:14px; }
+.cfg th{ color:var(--mute); font-size:12px; text-transform:uppercase; }
+.cfg input[type=number], .cfg input[type=text]{ width:100%; padding:8px; border-radius:8px; border:1px solid var(--line); background:#0A1220; color:var(--ink); font-size:14px; }
+.cfg .b{ padding:9px 14px; border-radius:9px; border:1px solid var(--line); background:#1B2638; color:var(--ink); font-weight:700; font-size:14px; cursor:pointer; white-space:nowrap; }
+.cfg .b.pri{ background:var(--red); border-color:var(--red); color:#fff; }
+.cfg .cams{ display:grid; grid-template-columns:repeat(auto-fill, minmax(150px,1fr)); gap:6px; max-height:260px; overflow:auto; padding:4px; }
+.cfg .cams label{ display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; font-size:13.5px; cursor:pointer; }
+.cfg .acoes{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+.marcando{ position:fixed; top:2vh; left:50%; transform:translateX(-50%); z-index:1900; background:var(--orange); color:#fff; padding:12px 18px; border-radius:12px; font-size:16px; font-weight:800; display:none; box-shadow:0 10px 30px rgba(0,0,0,.5); }
+.marcando.on{ display:block; } .marcando button{ margin-left:12px; padding:5px 10px; border-radius:8px; border:0; font-weight:700; cursor:pointer; }
+#impressao{ display:none; }
+@media print{
+  @page{ size:A4; margin:10mm; }
+  html,body{ overflow:visible; background:#fff; color:#000; height:auto; font-size:12pt; }
+  .tv, .login, .aviso, .btn-cfg, .cfg, .marcando{ display:none !important; }
+  #impressao{ display:block; }
+  .pq{ page-break-inside:avoid; border:2px dashed #999; border-radius:6mm; padding:6mm; text-align:center; }
+  .pq h5{ font-size:20pt; font-weight:900; margin-bottom:2mm; } .pq p{ font-size:11pt; color:#333; }
+  .pq svg{ width:100%; height:auto; display:block; margin:3mm auto; }
+  .pq-locais{ display:grid; grid-template-columns:1fr; gap:8mm; } .pq-locais .pq{ height:270mm; display:flex; flex-direction:column; justify-content:center; page-break-after:always; }
+  .pq-locais .pq svg{ width:150mm; } .pq-locais .pq h5{ font-size:40pt; }
+  .pq-cams{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:5mm; } .pq-cams .pq h5{ font-size:22pt; } .pq-cams .pq svg{ width:48mm; }
+}
+</style>
+</head>
+<body>
+<div class="tv">
+  <header class="topo">
+    <img class="logo" src="img/tv-logo.png" alt="Avance">
+    <div class="tit"><h1>RASTREIO DE CAMINHÕES</h1><p>Combitrans ⇄ Moto Honda · ao vivo</p></div>
+    <div class="turno-box"><b id="turno-nome">—</b><span id="turno-hora"></span></div>
+    <div class="relogio"><div class="hora" id="hora">--:--</div><div class="vivo" id="vivo"><i></i><span>Conectando…</span></div></div>
+  </header>
+
+  <div class="corpo">
+    <div class="mapa-wrap">
+      <div id="mapa"></div>
+      <div class="sem-local" id="sem-local" style="display:none;"></div>
+      <div class="legenda">
+        <span><i style="background:#F2711C"></i>Combitrans → Honda (peças)</span>
+        <span><i style="background:#22D3EE"></i>Honda → Combitrans (motos)</span>
+        <span><i style="background:#22C55E"></i>Na Combitrans</span>
+        <span><i style="background:#E3172F"></i>Na Moto Honda</span>
+        <span><i style="background:#62708A"></i>Sem sinal / aguardando</span>
+      </div>
+    </div>
+
+    <aside class="lado">
+      <div class="kpis">
+        <div class="kp k1"><div class="lb">🚚 Viagens no turno</div>
+          <div class="linha3">
+            <div><div class="v" id="k-vg">—</div><div class="s" id="k-vg-s">concluídas</div></div>
+            <div><div class="v" style="font-size:3.4rem; color:var(--orange);" id="k-pc">—</div><div class="s">Peças · Combitrans → Honda</div></div>
+            <div><div class="v" style="font-size:3.4rem; color:var(--cyan);" id="k-mt">—</div><div class="s">Motos · Honda → Combitrans</div></div>
+          </div></div>
+        <div class="kp"><div class="lb">⏱ Tempo médio de trajeto</div>
+          <div class="duo"><div><div class="v" id="k-tc">—</div><div class="s">Combitrans → Honda</div></div><div><div class="v" id="k-th">—</div><div class="s">Honda → Combitrans</div></div></div></div>
+        <div class="kp"><div class="lb">🅿 Tempo médio parado</div>
+          <div class="duo"><div><div class="v" id="k-pcb">—</div><div class="s">na Combitrans</div></div><div><div class="v" id="k-phd">—</div><div class="s">na Moto Honda</div></div></div></div>
+      </div>
+      <div class="card"><h2>📍 Agora <small id="k-hoje"></small></h2>
+        <div class="agora">
+          <div style="--c:#3B82F6;"><b id="a-tr">0</b><span>Em trajeto</span></div>
+          <div style="--c:#22C55E;"><b id="a-cb">0</b><span>Combitrans</span></div>
+          <div style="--c:#E3172F;"><b id="a-hd">0</b><span>Moto Honda</span></div>
+          <div style="--c:#62708A;"><b id="a-ss">0</b><span>Sem sinal</span></div>
+        </div></div>
+      <div class="card lista"><h2>🚛 Caminhões em operação <small id="l-tot"></small></h2>
+        <div class="cab"><span></span><span>Caminhão</span><span>Situação</span><span>Há</span><span>Viag.</span></div>
+        <div class="corpo-l" id="lista"></div>
+        <div class="pag" id="pag"></div></div>
+    </aside>
+  </div>
+</div>
+
+<button class="btn-cfg" onclick="abrirConfig()">⚙ Locais e QR Codes</button>
+
+<div class="cfg" id="cfg"><div class="box">
+  <h3>⚙ Configuração do rastreio <button class="b" onclick="fecharConfig()">Fechar</button></h3>
+  <div>
+    <h4>1. Locais (Combitrans e Moto Honda)</h4>
+    <table><thead><tr><th>Local</th><th>Latitude</th><th>Longitude</th><th>Raio (m)</th><th></th></tr></thead><tbody id="cfg-pontos"></tbody></table>
+    <p class="n">O raio é a área do local: quando o caminhão entra nela, conta como <b>chegada</b>; quando sai, como <b>saída</b>. Clique em “Marcar no mapa” e depois no portão do local. Se o local não for marcado, a primeira leitura do QR de lá marca sozinha.</p>
+    <div class="acoes"><button class="b pri" onclick="salvarPontos()">Salvar locais</button><span id="cfg-pontos-msg" style="color:var(--soft);"></span></div>
+  </div>
+  <div>
+    <h4>2. QR Codes para imprimir</h4>
+    <p class="n" style="margin:0 0 8px;">Imprime 1 folha para cada local (colar na entrada da Combitrans e da Moto Honda) e 1 etiqueta para cada caminhão marcado (colar no painel). O motorista lê o QR do caminhão uma vez para começar.</p>
+    <div class="acoes" style="margin:0 0 8px;"><button class="b" onclick="marcarCams(true)">Marcar todos</button><button class="b" onclick="marcarCams(false)">Desmarcar todos</button></div>
+    <div class="cams" id="cfg-cams"><span style="color:var(--soft)">Carregando caminhões…</span></div>
+    <div class="acoes"><button class="b pri" onclick="imprimirQR(true, true)">🖨 Imprimir locais + caminhões</button><button class="b" onclick="imprimirQR(true, false)">Só os 2 locais</button><button class="b" onclick="imprimirQR(false, true)">Só os caminhões</button></div>
+  </div>
+</div></div>
+<div class="marcando" id="marcando">Clique no mapa no portão de <span id="marcando-nome"></span><button onclick="cancelarMarcar()">Cancelar</button></div>
+
+<div class="login" id="login"><form onsubmit="entrar(event)">
+  <img src="img/tv-logo.png" alt="Avance">
+  <h3>Rastreio de Caminhões — entrar</h3>
+  <input type="email" id="lg-email" placeholder="E-mail" autocomplete="username" required>
+  <input type="password" id="lg-senha" placeholder="Senha" autocomplete="current-password" required>
+  <button type="submit" id="lg-btn">Entrar</button>
+  <div class="err" id="lg-err"></div>
+  <p>Use o mesmo usuário da TV. Depois de entrar, o mapa atualiza sozinho a cada 15 segundos.</p>
+</form></div>
+<div class="aviso" id="aviso"></div>
+<div id="impressao"></div>
+<script src="rastreio.js?v=20261211a"></script>
+</body>
+</html>

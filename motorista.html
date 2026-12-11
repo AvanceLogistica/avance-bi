@@ -1,0 +1,358 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#070C16">
+<title>Avance · Motorista</title>
+<link rel="icon" href="img/tv-logo.png">
+<script src="supabase.min.js"></script>
+<script src="supabase-config.js"></script>
+<script src="vendor/jsQR.js"></script>
+<style>
+:root{ --bg:#070C16; --card:#0E1829; --card2:#111D31; --line:rgba(120,160,220,.18); --ink:#F2F5FA; --soft:#9AA8BE; --mute:#62708A;
+  --red:#E3172F; --orange:#F2711C; --green:#22C55E; --blue:#3B82F6; --cyan:#22D3EE; --amber:#F5B921; }
+*{ box-sizing:border-box; margin:0; padding:0; }
+html,body{ background:var(--bg); color:var(--ink); font-family:"Segoe UI", Inter, system-ui, -apple-system, sans-serif; min-height:100%; }
+body{ padding:14px 16px calc(24px + env(safe-area-inset-bottom)); max-width:560px; margin:0 auto; -webkit-tap-highlight-color:transparent; }
+.topo{ display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+.topo img{ height:38px; }
+.topo h1{ font-size:15px; font-weight:800; letter-spacing:.06em; text-transform:uppercase; color:var(--soft); }
+.card{ background:linear-gradient(160deg, var(--card2), var(--card)); border:1px solid var(--line); border-radius:16px; padding:14px 16px; margin-bottom:12px; }
+.cam{ display:flex; align-items:center; gap:14px; }
+.cam .num{ font-size:40px; font-weight:900; line-height:1; color:var(--orange); }
+.cam .placa{ font-size:22px; font-weight:800; letter-spacing:.04em; }
+.cam .turno{ font-size:13px; color:var(--soft); margin-top:2px; }
+.cam a{ margin-left:auto; color:var(--soft); font-size:13px; }
+label.mot{ display:block; font-size:12px; font-weight:700; color:var(--soft); text-transform:uppercase; letter-spacing:.05em; margin-top:12px; }
+label.mot input{ display:block; width:100%; margin-top:5px; padding:11px 12px; font-size:17px; font-weight:700; text-transform:uppercase; border-radius:10px; border:1px solid var(--line); background:#0A1220; color:var(--ink); }
+.btn{ display:flex; align-items:center; justify-content:center; gap:10px; width:100%; border:0; border-radius:16px; padding:20px 16px; font-size:21px; font-weight:900; color:#fff; letter-spacing:.02em; cursor:pointer; }
+.btn:active{ transform:scale(.98); }
+.btn.verde{ background:linear-gradient(180deg,#2BD468,#16A34A); }
+.btn.laranja{ background:linear-gradient(180deg,#FF8A3D,#E25F0B); font-size:23px; padding:26px 16px; box-shadow:0 8px 24px rgba(242,113,28,.35); }
+.btn.cinza{ background:#1B2638; color:var(--soft); font-size:15px; padding:14px; font-weight:700; }
+.btn[disabled]{ opacity:.5; }
+.sit{ text-align:center; padding:18px 12px; }
+.sit .ic{ font-size:40px; line-height:1; }
+.sit .t{ font-size:23px; font-weight:900; margin-top:6px; }
+.sit .s{ font-size:15px; color:var(--soft); margin-top:4px; }
+.sit.trajeto{ border-color:rgba(59,130,246,.7); } .sit.local{ border-color:rgba(34,197,94,.7); }
+.gps{ display:flex; align-items:center; gap:10px; font-size:14px; color:var(--soft); }
+.gps i{ width:12px; height:12px; border-radius:50%; background:var(--mute); flex-shrink:0; }
+.gps.ok i{ background:var(--green); box-shadow:0 0 0 4px rgba(34,197,94,.2); } .gps.ruim i{ background:var(--amber); } .gps.erro i{ background:var(--red); }
+.gps b{ color:var(--ink); }
+.dica{ font-size:13.5px; color:var(--soft); line-height:1.45; }
+.dica b{ color:var(--ink); }
+.ev{ list-style:none; }
+.ev li{ display:flex; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); font-size:14.5px; }
+.ev li:last-child{ border:0; }
+.ev li b{ font-variant-numeric:tabular-nums; min-width:44px; }
+.ev li span{ color:var(--soft); }
+.ev li.pend span::after{ content:" · aguardando internet"; color:var(--amber); }
+h3{ font-size:13px; font-weight:800; color:var(--soft); text-transform:uppercase; letter-spacing:.06em; margin-bottom:6px; }
+.oculto{ display:none !important; }
+.alerta{ background:rgba(245,185,33,.12); border:1px solid rgba(245,185,33,.5); color:#FBD46A; border-radius:12px; padding:10px 12px; font-size:14px; margin-bottom:12px; line-height:1.4; }
+.alerta.erro{ background:rgba(227,23,47,.12); border-color:rgba(227,23,47,.55); color:#FF8C99; }
+/* leitor de QR */
+.leitor{ position:fixed; inset:0; background:#000; z-index:50; display:flex; flex-direction:column; }
+.leitor video{ flex:1; width:100%; object-fit:cover; min-height:0; }
+.leitor .mira{ position:absolute; left:50%; top:45%; width:68vmin; height:68vmin; transform:translate(-50%,-50%); border:4px solid rgba(255,255,255,.9); border-radius:22px; box-shadow:0 0 0 100vmax rgba(0,0,0,.45); pointer-events:none; }
+.leitor .rod{ padding:16px 16px calc(20px + env(safe-area-inset-bottom)); background:#000; text-align:center; }
+.leitor .rod p{ color:#fff; font-size:16px; font-weight:700; margin-bottom:12px; }
+.toast{ position:fixed; left:16px; right:16px; bottom:calc(20px + env(safe-area-inset-bottom)); background:#111D31; border:1px solid var(--line); color:var(--ink); padding:16px; border-radius:14px; font-size:17px; font-weight:800; text-align:center; z-index:60; box-shadow:0 10px 30px rgba(0,0,0,.5); transform:translateY(calc(100% + 80px)); visibility:hidden; transition:transform .25s, visibility .25s; }
+.toast.on{ transform:none; visibility:visible; } .toast.ok{ border-color:var(--green); } .toast.erro{ border-color:var(--red); }
+</style>
+</head>
+<body>
+<div class="topo"><img src="img/tv-logo.png" alt="Avance"><h1>Rastreio · Motorista</h1></div>
+
+<!-- 1) sem caminhão: ler o QR colado no caminhão -->
+<section id="tela-qr" class="oculto">
+  <div class="card sit"><div class="ic">🚛</div><div class="t">Leia o QR Code do caminhão</div>
+    <div class="s">Ele fica colado no painel do caminhão.</div></div>
+  <button class="btn laranja" onclick="abrirLeitor('caminhao')">📷 Ler QR do caminhão</button>
+  <div id="qr-erro" class="alerta erro oculto" style="margin-top:12px;"></div>
+</section>
+
+<!-- 2) com caminhão -->
+<section id="tela-main" class="oculto">
+  <div id="aviso" class="alerta oculto"></div>
+  <div class="card">
+    <div class="cam"><div class="num" id="c-num">—</div><div><div class="placa" id="c-placa">—</div><div class="turno" id="c-turno"></div></div>
+      <a href="#" onclick="trocarCaminhao(event)">trocar</a></div>
+    <label class="mot">Motorista<input id="c-mot" autocomplete="off" onchange="salvarMotorista(this.value)"></label>
+  </div>
+
+  <div id="bloco-off">
+    <button class="btn verde" onclick="iniciarTurno()">▶ Iniciar turno</button>
+    <div class="card dica" style="margin-top:12px;">Antes de sair: <b>celular no suporte</b>, <b>ligado no carregador</b> e com <b>esta tela aberta</b>. Com a tela apagada o GPS para de enviar.</div>
+  </div>
+
+  <div id="bloco-on" class="oculto">
+    <div class="card sit" id="sit"><div class="ic" id="s-ic">⏳</div><div class="t" id="s-t">Aguardando a 1ª leitura</div><div class="s" id="s-s"></div></div>
+    <button class="btn laranja" onclick="abrirLeitor('local')">📷 Ler QR do local</button>
+    <p class="dica" style="text-align:center; margin:8px 0 12px;">Leia o QR da <b>Combitrans</b> ou da <b>Moto Honda</b> na abertura de cada operação.</p>
+    <div class="card gps" id="gps"><i></i><span id="gps-t">Ligando o GPS…</span></div>
+    <div class="card"><h3>Hoje neste celular</h3><ul class="ev" id="ev"></ul></div>
+    <button class="btn cinza" onclick="encerrarTurno()">■ Encerrar turno</button>
+  </div>
+</section>
+
+<div class="leitor oculto" id="leitor">
+  <video id="video" playsinline muted></video><div class="mira"></div>
+  <div class="rod"><p id="leitor-t">Aponte para o QR Code</p><button class="btn cinza" onclick="fecharLeitor()">Cancelar</button></div>
+</div>
+<canvas id="cv" class="oculto"></canvas>
+<div class="toast" id="toast"></div>
+
+<script>
+/* ============================================================================
+   AVANCE · RASTREIO — página do motorista (celular no suporte do caminhão)
+   - O QR colado no caminhão abre esta página com ?t=<código do caminhão>; o código fica guardado no celular.
+   - "Iniciar turno" liga o GPS: a posição vai para o mapa da TV a cada ~20 s.
+   - "Ler QR do local" (Combitrans / Moto Honda) registra a abertura da operação.
+   - Chegada e saída de cada local são registradas sozinhas pelo GPS (área do local).
+   - Sem internet, as leituras ficam guardadas e são enviadas quando o sinal voltar.
+   ============================================================================ */
+const CHAVE = "avance_rastreio_motorista_v1";
+const ENVIO_MS = 20000;            // posição a cada 20 s
+const PRECISAO_MAX = 150;          // leituras de GPS piores que isso não contam para chegada/saída
+const FOLGA_SAIDA = 80;            // metros além do raio para considerar que saiu (evita pisca-pisca na cerca)
+const sb = (typeof supabase !== "undefined" && typeof SUPABASE_URL !== "undefined") ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth:{ persistSession:false, autoRefreshToken:false } }) : null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c=>({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const hhmm = (d) => { d = new Date(d); return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; };
+
+let S = { token:null, veiculo:null, motorista:"", turno:false, dentro:{}, fila:[], log:[] };
+try{ Object.assign(S, JSON.parse(localStorage.getItem(CHAVE) || "{}")); }catch(e){}
+const salvar = () => { try{ localStorage.setItem(CHAVE, JSON.stringify(S)); }catch(e){} };
+
+let fix = null, ultEnvio = 0, ultEnvioPos = null, watchId = null, wake = null;
+
+function toast(msg, tipo){ const t = $("toast"); t.textContent = msg; t.className = "toast on " + (tipo||""); clearTimeout(toast.t); toast.t = setTimeout(()=>t.className = "toast", 3200); }
+function vibrar(){ try{ navigator.vibrate && navigator.vibrate(180); }catch(e){} }
+function nomePonto(c){ return (S.veiculo?.pontos || []).find(p=>p.codigo===c)?.nome || (c==="honda" ? "Moto Honda" : c==="combitrans" ? "Combitrans" : c); }
+function outroPonto(c){ return c==="honda" ? "combitrans" : "honda"; }
+function distM(a, b){ const R = 6371000, r = Math.PI/180; const dLa = (b.lat-a.lat)*r, dLo = (b.lng-a.lng)*r;
+  const h = Math.sin(dLa/2)**2 + Math.cos(a.lat*r)*Math.cos(b.lat*r)*Math.sin(dLo/2)**2; return 2*R*Math.asin(Math.sqrt(h)); }
+function turnoAgora(d = new Date()){ const h = d.getHours(); return h>=7 && h<16 ? "1º turno (07h–16h)" : (h>=16 || h<1) ? "2º turno (16h–01h)" : "fora do horário dos turnos"; }
+
+/* ---------------- caminhão ---------------- */
+async function carregarVeiculo(token){
+  if(!sb) throw new Error("Sem conexão configurada");
+  const { data, error } = await sb.rpc("rastreio_veiculo", { p_token: token });
+  if(error) throw error;
+  if(!data) throw new Error("Este QR não é de um caminhão cadastrado (ou foi desativado).");
+  return data;
+}
+async function usarCaminhao(token){
+  try{
+    const v = await carregarVeiculo(token);
+    if(S.token && S.token !== token && S.turno){ await evento("turno_fim", null); S.turno = false; pararGPS(); }
+    const trocou = S.token !== token;
+    S.token = token; S.veiculo = v; if(trocou || !S.motorista) S.motorista = v.motorista || ""; if(trocou) S.dentro = {};
+    salvar(); render(); return true;
+  }catch(e){
+    if(!S.token){ $("qr-erro").textContent = "⚠ " + (e.message || e); $("qr-erro").classList.remove("oculto"); }
+    toast("⚠ " + (e.message || "Não consegui ler o caminhão"), "erro"); return false;
+  }
+}
+async function atualizarPontos(){ if(!S.token) return; try{ S.veiculo = await carregarVeiculo(S.token); salvar(); }catch(e){} }
+window.trocarCaminhao = (ev) => { ev.preventDefault(); abrirLeitor("caminhao"); };
+window.salvarMotorista = (v) => { S.motorista = v.trim().toUpperCase(); $("c-mot").value = S.motorista; salvar(); };
+
+/* ---------------- eventos (com fila para quando não tem internet) ---------------- */
+async function evento(tipo, ponto, pos = fix){
+  const e = { tipo, ponto, lat:pos?.lat ?? null, lng:pos?.lng ?? null, precisao:pos?.acc ?? null, em:new Date().toISOString(), motorista:S.motorista || null, token:S.token };
+  S.fila.push(e); S.log.unshift({ tipo, ponto, em:e.em, pend:true }); S.log = S.log.filter(l=>new Date(l.em) > new Date(Date.now() - 20*3600e3)).slice(0, 40);
+  salvar(); render(); await enviarFila();
+}
+let enviando = false;
+async function enviarFila(){
+  if(enviando || !sb) return; enviando = true;
+  try{
+    while(S.fila.length){
+      const e = S.fila[0];
+      const { error } = await sb.rpc("rastreio_evento", { p_token:e.token, p_tipo:e.tipo, p_ponto:e.ponto, p_lat:e.lat, p_lng:e.lng, p_precisao:e.precisao, p_motorista:e.motorista, p_em:e.em });
+      if(error){
+        if(/inválid|invalid|desativad/i.test(error.message||"")){ S.fila.shift(); toast("⚠ " + error.message, "erro"); continue; }
+        break;   // sem internet: tenta de novo depois
+      }
+      S.fila.shift(); const l = S.log.find(x=>x.em===e.em && x.tipo===e.tipo); if(l) l.pend = false;
+    }
+  }catch(e){ /* sem internet */ }
+  finally{ enviando = false; salvar(); render(); }
+}
+setInterval(enviarFila, 15000); addEventListener("online", enviarFila);
+
+/* ---------------- turno ---------------- */
+window.iniciarTurno = async () => {
+  if(!S.motorista){ const n = prompt("Nome do motorista:", S.veiculo?.motorista || ""); if(!n) return; salvarMotorista(n); }
+  S.turno = true; S.dentro = {}; salvar(); ligarGPS(); manterAcesa();
+  await evento("turno_inicio", null); toast("Turno iniciado ✓", "ok"); vibrar();
+};
+window.encerrarTurno = async () => {
+  if(!confirm("Encerrar o turno? O caminhão sai do mapa da TV.")) return;
+  await evento("turno_fim", null); S.turno = false; S.dentro = {}; salvar(); pararGPS(); render(); toast("Turno encerrado", "ok");
+};
+
+/* ---------------- GPS ---------------- */
+function ligarGPS(){
+  if(!("geolocation" in navigator)){ gpsTexto("erro", "Este celular não tem GPS no navegador"); return; }
+  if(watchId != null) return;
+  watchId = navigator.geolocation.watchPosition(aoMover, (err)=>{
+    gpsTexto("erro", err.code===1 ? "GPS bloqueado: libere a localização para este site nas configurações do navegador" : "Sem sinal de GPS — tentando…");
+  }, { enableHighAccuracy:true, maximumAge:5000, timeout:30000 });
+}
+function pararGPS(){ if(watchId != null){ navigator.geolocation.clearWatch(watchId); watchId = null; } }
+function gpsTexto(cls, txt){ const g = $("gps"); g.className = "card gps " + cls; $("gps-t").innerHTML = txt; }
+function aoMover(p){
+  fix = { lat:p.coords.latitude, lng:p.coords.longitude, acc:Math.round(p.coords.accuracy), vel:p.coords.speed!=null ? Math.round(p.coords.speed*3.6) : null, em:Date.now() };
+  if(!S.turno) return;
+  cercas();
+  const moveu = ultEnvioPos ? distM(ultEnvioPos, fix) : 1e9;
+  if(Date.now() - ultEnvio >= ENVIO_MS || moveu > 200) enviarPosicao();
+  pintarGPS();
+}
+async function enviarPosicao(){
+  if(!fix || !S.token || !sb) return;
+  ultEnvio = Date.now(); const f = fix;
+  try{
+    const { error } = await sb.rpc("rastreio_posicao", { p_token:S.token, p_lat:f.lat, p_lng:f.lng, p_precisao:f.acc, p_velocidade:f.vel, p_motorista:S.motorista || null, p_em:new Date(f.em).toISOString() });
+    if(!error){ ultEnvioPos = f; S.ultOk = Date.now(); }
+  }catch(e){}
+  pintarGPS();
+}
+// mesmo parado (sem nova leitura do GPS), avisa a TV que o caminhão continua ali
+setInterval(()=>{ if(S.turno && fix && Date.now() - ultEnvio > 60000) enviarPosicao(); }, 15000);
+function pintarGPS(){
+  if(!S.turno) return;
+  if(!fix){ gpsTexto("", "Ligando o GPS…"); return; }
+  const ok = S.ultOk && Date.now() - S.ultOk < 90000;
+  const cls = !ok ? "erro" : fix.acc > PRECISAO_MAX ? "ruim" : "ok";
+  gpsTexto(cls, `GPS ${fix.acc > PRECISAO_MAX ? "fraco" : "ok"} · precisão <b>${fix.acc} m</b>${fix.vel!=null ? ` · ${fix.vel} km/h` : ""}<br>${ok ? `enviado às ${hhmm(S.ultOk)}` : "<b style='color:#FF8C99'>sem internet — tentando enviar</b>"}`);
+}
+setInterval(pintarGPS, 10000);
+
+// chegada / saída automáticas pela área de cada local
+function cercas(){
+  if(!fix || fix.acc > PRECISAO_MAX) return;
+  (S.veiculo?.pontos || []).forEach(p=>{
+    if(p.lat == null || p.lng == null) return;
+    const d = distM(fix, p), raio = p.raio_m || 250;
+    if(d <= raio && !S.dentro[p.codigo]){ S.dentro[p.codigo] = true; salvar(); evento("chegada", p.codigo); vibrar(); }
+    else if(d > raio + FOLGA_SAIDA && S.dentro[p.codigo]){ S.dentro[p.codigo] = false; salvar(); evento("saida", p.codigo); }
+  });
+}
+
+/* ---------------- leitura do QR do local ---------------- */
+async function posicaoAgora(){
+  if(fix && Date.now() - fix.em < 60000) return fix;
+  return new Promise(res=>{
+    if(!("geolocation" in navigator)) return res(null);
+    navigator.geolocation.getCurrentPosition(p=>res({ lat:p.coords.latitude, lng:p.coords.longitude, acc:Math.round(p.coords.accuracy), em:Date.now() }), ()=>res(fix), { enableHighAccuracy:true, timeout:10000, maximumAge:10000 });
+  });
+}
+async function registrarOperacao(ponto){
+  if(!S.token){ toast("Leia primeiro o QR do caminhão", "erro"); return; }
+  if(!S.turno){ S.turno = true; S.dentro = {}; salvar(); ligarGPS(); manterAcesa(); await evento("turno_inicio", null); }
+  const pos = await posicaoAgora();
+  await evento("operacao", ponto, pos);
+  vibrar(); toast(`✓ Operação aberta na ${nomePonto(ponto)}`, "ok");
+  if(!(S.veiculo?.pontos || []).find(p=>p.codigo===ponto)?.lat) setTimeout(atualizarPontos, 2500);   // 1ª leitura marca o local no mapa
+}
+
+/* ---------------- leitor de QR (câmera) ---------------- */
+let stream = null, modoLeitor = null, detector = null, lendo = false;
+window.abrirLeitor = async (modo) => {
+  modoLeitor = modo;
+  $("leitor-t").textContent = modo==="caminhao" ? "Aponte para o QR do caminhão" : "Aponte para o QR do local";
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode:"environment", width:{ ideal:1280 } }, audio:false });
+  }catch(e){ toast("Não consegui abrir a câmera. Libere a câmera para este site.", "erro"); return; }
+  const v = $("video"); v.srcObject = stream; await v.play().catch(()=>{});
+  $("leitor").classList.remove("oculto"); lendo = true;
+  if(!detector && "BarcodeDetector" in window){ try{ detector = new BarcodeDetector({ formats:["qr_code"] }); }catch(e){ detector = null; } }
+  requestAnimationFrame(quadro);
+};
+window.fecharLeitor = () => { lendo = false; $("leitor").classList.add("oculto"); if(stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; } };
+async function quadro(){
+  if(!lendo) return;
+  const v = $("video");
+  if(v.readyState >= 2){
+    let txt = null;
+    try{
+      if(detector){ const r = await detector.detect(v); if(r.length) txt = r[0].rawValue; }
+      else if(typeof jsQR !== "undefined"){
+        const c = $("cv"), w = 640, h = Math.round(v.videoHeight * w / v.videoWidth) || 480; c.width = w; c.height = h;
+        const ctx = c.getContext("2d", { willReadFrequently:true }); ctx.drawImage(v, 0, 0, w, h);
+        const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts:"dontInvert" }); if(r) txt = r.data;
+      }
+    }catch(e){}
+    if(txt){ fecharLeitor(); tratarQR(txt); return; }
+  }
+  setTimeout(()=>requestAnimationFrame(quadro), 120);
+}
+function lerQR(txt){
+  const m = String(txt).match(/^AVANCE-PONTO:(\w+)/i); if(m) return { p:m[1].toLowerCase() };
+  try{ const u = new URL(txt, location.href); return { t:u.searchParams.get("t"), p:u.searchParams.get("p") }; }catch(e){ return {}; }
+}
+async function tratarQR(txt){
+  const q = lerQR(txt);
+  if(q.t){ if(await usarCaminhao(q.t)){ vibrar(); toast(`Caminhão ${S.veiculo.ordem} · ${S.veiculo.placa} ✓`, "ok"); } return; }
+  if(q.p){ if(modoLeitor==="caminhao" && !S.token){ toast("Esse é o QR do local. Leia primeiro o QR do caminhão.", "erro"); return; } registrarOperacao(q.p); return; }
+  toast("QR não reconhecido", "erro");
+}
+
+/* ---------------- tela ---------------- */
+function situacao(){
+  // último evento de local (chegada / operação / saída) define onde o caminhão está
+  const ult = S.log.find(l=>l.ponto && ["chegada","operacao","saida"].includes(l.tipo));
+  if(!ult) return { cls:"", ic:"⏳", t:"Aguardando a 1ª leitura", s:"Leia o QR do local ao abrir a operação" };
+  const min = Math.max(0, Math.round((Date.now() - new Date(ult.em)) / 60000));
+  if(ult.tipo==="saida") return { cls:"trajeto", ic:"🚚", t:`Em trajeto → ${nomePonto(outroPonto(ult.ponto))}`, s:`saiu da ${nomePonto(ult.ponto)} às ${hhmm(ult.em)} · há ${min} min` };
+  return { cls:"local", ic:"📍", t:`Na ${nomePonto(ult.ponto)}`, s:`${ult.tipo==="operacao" ? "operação aberta" : "chegou"} às ${hhmm(ult.em)} · há ${min} min` };
+}
+const TXT = { turno_inicio:"Início do turno", turno_fim:"Fim do turno", operacao:"Operação aberta", chegada:"Chegou", saida:"Saiu" };
+function render(){
+  $("tela-qr").classList.toggle("oculto", !!S.token);
+  $("tela-main").classList.toggle("oculto", !S.token);
+  if(!S.token) return;
+  const v = S.veiculo || {};
+  $("c-num").textContent = String(v.ordem ?? "—").padStart(2,"0");
+  $("c-placa").textContent = v.placa || "—";
+  $("c-turno").textContent = S.turno ? `Em turno · ${turnoAgora()}` : turnoAgora();
+  if(document.activeElement !== $("c-mot")) $("c-mot").value = S.motorista || "";
+  $("bloco-off").classList.toggle("oculto", S.turno);
+  $("bloco-on").classList.toggle("oculto", !S.turno);
+  const st = situacao(); $("sit").className = "card sit " + st.cls; $("s-ic").textContent = st.ic; $("s-t").textContent = st.t; $("s-s").textContent = st.s;
+  $("ev").innerHTML = S.log.slice(0, 12).map(l=>`<li class="${l.pend ? "pend" : ""}"><b>${hhmm(l.em)}</b><span>${TXT[l.tipo] || l.tipo}${l.ponto ? " · " + esc(nomePonto(l.ponto)) : ""}</span></li>`).join("") || `<li><span>Nada ainda</span></li>`;
+  const semPonto = (v.pontos || []).filter(p=>p.lat == null).map(p=>p.nome);
+  const av = $("aviso");
+  const msg = S.fila.length > 2 ? `⚠ ${S.fila.length} registros aguardando internet. Eles serão enviados sozinhos quando o sinal voltar.`
+    : semPonto.length && S.turno ? `ℹ Local ainda não marcado no mapa: ${semPonto.join(", ")}. A 1ª leitura do QR de lá marca o local.` : "";
+  av.textContent = msg; av.classList.toggle("oculto", !msg);
+}
+setInterval(render, 30000);
+
+/* ---------------- tela sempre acesa ---------------- */
+async function manterAcesa(){ try{ if("wakeLock" in navigator && (!wake || wake.released)) wake = await navigator.wakeLock.request("screen"); }catch(e){} }
+document.addEventListener("visibilitychange", ()=>{
+  if(document.visibilityState === "visible" && S.turno){ manterAcesa(); ligarGPS(); enviarFila(); if(fix) enviarPosicao(); }
+});
+
+/* ---------------- início ---------------- */
+(async function(){
+  const q = new URLSearchParams(location.search);
+  const t = q.get("t"), p = q.get("p");
+  if(t || p) history.replaceState(null, "", location.pathname);
+  if(t) await usarCaminhao(t);
+  else if(S.token){ render(); atualizarPontos().then(render); }
+  else render();
+  if(S.turno){ ligarGPS(); manterAcesa(); }
+  if(p) registrarOperacao(p.toLowerCase());
+  enviarFila();
+})();
+</script>
+</body>
+</html>
