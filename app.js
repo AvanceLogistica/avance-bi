@@ -3271,6 +3271,20 @@ const entSub = (t) => `<div class="delta flat" style="font-weight:500; display:b
 const entBarra = (pct, ref = 100) => { const r = ref ? pct / ref * 100 : pct, c = r >= 100 ? "#15803D" : r >= 85 ? "#E1971F" : "#D0021B";
   return `<div style="position:relative; height:7px; border-radius:99px; background:rgba(0,0,0,.08); margin-top:8px; overflow:hidden;"><i style="display:block; height:100%; width:${Math.min(100, Math.max(0, pct||0)).toFixed(1)}%; background:${c}; border-radius:99px;"></i>${ref < 100 ? `<b style="position:absolute; top:0; bottom:0; left:${ref.toFixed(1)}%; width:2px; background:#17181C;"></b>` : ""}</div>`; };
 const entPct = (v) => (v||0).toLocaleString("pt-BR", { maximumFractionDigits:1 }) + "%";
+// "k" sem o R$: 207.700 → 207,7k (1.250.000 → 1,25M)
+function entK(v){ if(v == null) return ""; const a = Math.abs(v);
+  return a >= 1e6 ? (v/1e6).toLocaleString("pt-BR", { maximumFractionDigits:2 }) + "M" : (v/1000).toLocaleString("pt-BR", { minimumFractionDigits:1, maximumFractionDigits:1 }) + "k"; }
+// Tipo de serviço: barras horizontais (no lugar da rosca), ao lado dos cartões
+const ENT_TIPO_CORES = { "ENTREGA":"#8C0011", "COLETA":"#D0021B", "RETIRADA":"#E1971F", "DESCARGA":"#5B5F6B" };
+function entTipoCartao(e){
+  const ls = (e.porTipo || []).filter(t=>t.valor > 0);
+  return `<div class="panel ent-tipo"><h3>Tipo de Serviço</h3><div class="hint">% sobre o valor total</div>
+    ${ls.length ? ls.map(t=>{ const nome = (t.tipo||"").trim() || "(Em branco)", cor = ENT_TIPO_CORES[nome.toUpperCase()] || "#B9BCC6";
+      return `<div class="ent-tp"><div class="ent-tp-l"><span><i style="background:${cor};"></i>${osEsc(nome)}</span><b>${t.pct.toLocaleString("pt-BR", { maximumFractionDigits:1 })}%</b></div>
+        <div class="ent-tp-b"><i style="width:${Math.max(1.5, t.pct)}%; background:${cor};"></i></div><small>${entK(t.valor)}</small></div>`; }).join("")
+      : `<div class="hint">Sem lançamentos.</div>`}
+  </div>`;
+}
 function entFiltroAno(todos){
   const anoAtual = String(new Date().getFullYear());
   const anos = [...new Set([...todos.map(r=>r.d.slice(0,4)), anoAtual])].sort();
@@ -3302,7 +3316,8 @@ function entregasReceita(){
     <div class="panel">
       <div class="empty-state" style="padding:24px;"><div class="glyph">🚚</div><p>Nenhuma entrega importada ainda. Vá em <b>Entrada de Dados → Entregas</b> pra importar a planilha ou lançar uma operação avulsa.</p></div>
     </div>` : "") : `
-    <div class="kpi-grid" ${R.meta ? `style="grid-template-columns:repeat(auto-fit, minmax(min(100%, 290px), 1fr));"` : ""}>
+    <div class="ent-topo">
+    <div class="kpi-grid" style="grid-template-columns:repeat(auto-fit, minmax(min(100%, 230px), 1fr)); margin-bottom:0;">
       <div class="kpi"><div class="lbl">Total de Receitas ${filtro === "todos" ? "" : filtro}</div><div class="val">${fmtBRL(e.totalReceitas)}</div>
         ${R.comp ? entDelta(R.comp.rec, `vs ${R.comp.ant}${R.comp.parcial ? " no mesmo período" : ""}`) : entSub(`${R.n} ${R.n === 1 ? "mês" : "meses"} com lançamento`)}</div>
       <div class="kpi"><div class="lbl">Média Mensal de Receita</div><div class="val">${fmtBRL(R.mediaRec)}</div>${entSub(`por mês · média de ${R.n} ${R.n === 1 ? "mês" : "meses"}${R.fechados ? " fechados" : ""}`)}</div>
@@ -3316,18 +3331,12 @@ function entregasReceita(){
         ${entSub(`${fmtBRL(R.meta.realAcum)} de ${fmtBRL(R.meta.acum)} ${filtro === String(new Date().getFullYear()) ? "até hoje" : "no ano"}`)}${entBarra(R.meta.pctAcum)}
         ${entSub(`${entPct(R.meta.pctAno)} da meta do ano (${fmtBRL(R.meta.ano)})`)}</div>` : ""}
     </div>
-    <div class="grid-2">
-      <div class="panel">
-        <h3>Demonstrativo em Valor R$ (mensal)</h3>
-        <div class="chart-wrap" style="height:260px;"><canvas id="ch-ent-mensal"></canvas></div>
-        <div class="chart-insight">${insightSerie(e.mensalLabels, e.mensalValor, fmtBRL)}</div>
-      </div>
-      <div class="panel">
-        <h3>Tipo de Serviço</h3>
-        <div class="hint">% sobre o valor total</div>
-        <div class="chart-wrap" style="height:260px;"><canvas id="ch-ent-tipo"></canvas></div>
-        <div class="chart-insight">${insightComposicao(e.porTipo, "tipo", "valor")}</div>
-      </div>
+    ${entTipoCartao(e)}
+    </div>
+    <div class="panel">
+      <h3>Demonstrativo em Valor R$ (mensal)</h3>
+      <div class="chart-wrap" style="height:380px;"><canvas id="ch-ent-mensal"></canvas></div>
+      <div class="chart-insight">${insightSerie(e.mensalLabels, e.mensalValor, fmtBRL)}</div>
     </div>
     ${entQuinzenaPainel()}
     <div class="grid-2">
@@ -3377,28 +3386,19 @@ function entregasReceitaCharts(){
       // linha tracejada com a média mensal do período filtrado
       ...(e.mensalValor.length > 1 ? [{ type:"line", label:"Média mensal", data:valores.map(()=>Math.round(e.mediaMensal || sumArr(e.mensalValor)/e.mensalValor.length)),
         borderColor:COLORS.red, borderWidth:2, borderDash:[6,5], pointRadius:0, fill:false, order:2,
-        datalabels:metaSerie ? { display:false } : { display:(c)=>c.dataIndex === c.dataset.data.length-1, align:"top", anchor:"end", color:COLORS.red, font:{size:10, weight:800}, formatter:(v)=>"média " + fmtLabelBRL(v) } }] : [])]},
+        datalabels:metaSerie ? { display:false } : { display:(c)=>c.dataIndex === c.dataset.data.length-1, align:"top", anchor:"end", color:COLORS.red, font:{size:12, weight:800}, formatter:(v)=>"média " + entK(v) } }] : [])]},
     options:{ responsive:true, maintainAspectRatio:false, plugins:{
         // com meta: legenda só das linhas (meta e média), com o valor
         legend: metaSerie ? { display:true, position:"top", align:"end", labels:{ boxWidth:18, boxHeight:2, font:{size:10.5, weight:700},
           filter:(it)=>it.datasetIndex > 0, generateLabels:(ch)=>Chart.defaults.plugins.legend.labels.generateLabels(ch).map(l=>{ const ds = ch.data.datasets[l.datasetIndex];
-            if(ds.label === "Meta") l.text = `Meta: ${fmtLabelBRL(ds.data[0])} (1º sem) · ${fmtLabelBRL(ds.data[6])} (2º sem)`;
-            if(ds.label === "Média mensal") l.text = `Média mensal: ${fmtLabelBRL(ds.data[0])}`;
+            if(ds.label === "Meta") l.text = `Meta: ${entK(ds.data[0])} (1º sem) · ${entK(ds.data[6])} (2º sem)`;
+            if(ds.label === "Média mensal") l.text = `Média mensal: ${entK(ds.data[0])}`;
             return l; }) } } : { display:false },
-        datalabels:{ display:(c)=>c.dataset.data[c.dataIndex] != null, anchor:"end", align:"top", offset:2, color:COLORS.ink, font:{size:10, weight:700}, formatter:fmtLabelBRL } },
+        datalabels:{ display:(c)=>c.dataset.data[c.dataIndex] != null, anchor:"center", align:"center", color:"#fff", textStrokeColor:"rgba(0,0,0,.35)", textStrokeWidth:3, font:{size:15, weight:800}, formatter:entK,
+          rotation:(c)=>c.chart.scales.x.width / c.chart.data.labels.length < 58 ? -90 : 0 } },
       layout:{ padding:{ top:18, right:metaSerie ? 8 : 62 } },
-      scales:{ y:{grid:{color:COLORS.grid}, ticks:{callback:v=>fmtMil(v)}, ...(metaSerie ? { suggestedMax:Math.max(...metaSerie, ...valores.filter(v=>v!=null)) * 1.12 } : {})},
-        x:{grid:{display:false}, ticks:metaSerie ? { autoSkip:false, maxRotation:0, font:{size:10} } : {}} } }
-  });
-  const totalTipo = sumArr(e.porTipo.map(t=>t.valor));
-  mkChart("ch-ent-tipo", {
-    type:"doughnut",
-    data:{ labels:e.porTipo.map(t=>t.tipo), datasets:[{ data:e.porTipo.map(t=>t.valor),
-      backgroundColor:[COLORS.amber, COLORS.red, "#B9BCC6", COLORS.green], borderWidth:2, borderColor:"#fff" }]},
-    options:{ responsive:true, maintainAspectRatio:false, cutout:"60%",
-      plugins:{legend:{position:"bottom", labels:{boxWidth:10, font:{size:10}, usePointStyle:true, pointStyle:"circle"}},
-        datalabels:{ display:(ctx)=>ctx.dataset.data[ctx.dataIndex]/totalTipo > 0.02, color:"#fff", font:{size:10, weight:700},
-          formatter:(v)=> totalTipo? (v/totalTipo*100).toFixed(2)+"%" : "" } } }
+      scales:{ y:{grid:{color:COLORS.grid}, ticks:{callback:v=>fmtMil(v), font:{size:12}}, suggestedMax:Math.max(...(metaSerie||[]), ...valores.filter(v=>v!=null)) * 1.1},
+        x:{grid:{display:false}, ticks:{ autoSkip:false, maxRotation:0, font:{size:12.5, weight:600} }} } }
   });
   entQuinzenaGrafico();
 };
