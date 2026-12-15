@@ -523,7 +523,7 @@ document.getElementById("lastUpdate").textContent = DATA.meta.lastUpdate;
    uma "visão filtrada" via computarXStats(lancamentos do ano) e guarda em xView,
    que tanto renderers.x quanto initCharts.x leem — sem mexer no DATA.x real.
    ============================================================================ */
-const FILTRO_ANO = { diesel:"todos", manutencao:"todos", compras:"todos", infracoes:"todos", entregas:"todos" };
+const FILTRO_ANO = { diesel:"todos", manutencao:"todos", compras:"todos", infracoes:"todos", entregas:String(new Date().getFullYear()) };   // Entregas abre no ano atual (em 01/01 vira o ano novo sozinho)
 // Última "visão" (filtrada ou não) montada pelo renderers.x de cada módulo — initCharts.x lê daqui
 // em vez de DATA.x direto, pra ficar em sincronia com o filtro de ano sem precisar mudar navigate().
 let dieselView = null, manutencaoView = null, comprasView = null, infracoesView = null, entregasView = null;
@@ -3218,6 +3218,46 @@ function infracoesChartsBase(){
 
 /* -------------------- ENTREGAS -------------------- */
 // Aba "Receita e viagens" (planilha importada) — a tela Entregas em si é montada mais abaixo, junto com a Programação diária
+// Cartões do topo: total, média mensal, viagens, ticket médio, mês atual e comparação com o ano anterior
+function entResumoAno(filtro, todos, e){
+  const hoje = new Date(), anoAtual = String(hoje.getFullYear()), mesAtual = frotaHojeISO().slice(0,7);
+  const doFiltro = filtro === "todos" ? todos : todos.filter(r=>r.d.startsWith(filtro));
+  // média só dos meses fechados (o mês em andamento ainda está pela metade); em janeiro, usa o próprio mês
+  const todosMeses = [...new Set(doFiltro.map(r=>r.d.slice(0,7)))];
+  const meses = todosMeses.filter(m=>m !== mesAtual).length ? todosMeses.filter(m=>m !== mesAtual) : todosMeses;
+  const nosMeses = doFiltro.filter(r=>meses.includes(r.d.slice(0,7)));
+  const n = meses.length || 0;
+  const mediaRec = n ? sumArr(nosMeses.map(r=>r.v)) / n : 0, mediaVg = n ? sumArr(nosMeses.map(r=>r.qnt||1)) / n : 0;
+  const fechados = !todosMeses.includes(mesAtual) || n < todosMeses.length;
+  // mesmo período do ano anterior (no ano em curso: até o mesmo dia de hoje)
+  let comp = null;
+  if(filtro !== "todos"){
+    const ant = String(Number(filtro) - 1), corte = filtro === anoAtual ? frotaHojeISO().slice(5) : "12-31";
+    const doAnt = todos.filter(r=>r.d.startsWith(ant) && r.d.slice(5) <= corte);
+    if(doAnt.length){
+      const recAnt = sumArr(doAnt.map(r=>r.v)), vgAnt = sumArr(doAnt.map(r=>r.qnt||1));
+      comp = { ant, rec: recAnt ? (e.totalReceitas - recAnt) / recAnt * 100 : null, vg: vgAnt ? (e.totalViagens - vgAnt) / vgAnt * 100 : null, parcial: filtro === anoAtual };
+    }
+  }
+  const doMes = filtro === anoAtual ? doFiltro.filter(r=>r.d.startsWith(mesAtual)) : null;
+  // mês em andamento comparado com o ritmo da média (média × dias já passados ÷ dias do mês)
+  const fracMes = hoje.getDate() / new Date(hoje.getFullYear(), hoje.getMonth()+1, 0).getDate();
+  const mes = doMes ? { rec: sumArr(doMes.map(r=>r.v)), vg: sumArr(doMes.map(r=>r.qnt||1)), esperado: mediaRec * fracMes } : null;
+  return { n, fechados, mediaRec, mediaVg, comp, mes, mesNome: MONTH_ABBR[hoje.getMonth()] + "/" + anoAtual.slice(2) };
+}
+function entDelta(pct, txt){
+  if(pct == null || !isFinite(pct)) return "";
+  const cor = pct > 0.05 ? "#15803D" : pct < -0.05 ? "#B91C1C" : "var(--ink-soft)", seta = pct > 0.05 ? "▲" : pct < -0.05 ? "▼" : "●";
+  return `<div class="delta" style="color:${cor};">${seta} ${pct > 0 ? "+" : ""}${pct.toFixed(1).replace(".", ",")}% ${txt}</div>`;
+}
+const entSub = (t) => `<div class="delta flat" style="font-weight:500;">${t}</div>`;
+function entFiltroAno(todos){
+  const anoAtual = String(new Date().getFullYear());
+  const anos = [...new Set([...todos.map(r=>r.d.slice(0,4)), anoAtual])].sort();
+  const atual = FILTRO_ANO.entregas;
+  const btn = (valor,label) => `<button class="sub-tab-btn ${atual===valor?"active":""}" onclick="setFiltroAno('entregas','${valor}')">${label}</button>`;
+  return `<div class="tabs" style="margin-top:10px;">${anos.map(a=>btn(a,a)).join("")}${btn("todos","Todos os anos")}</div>`;
+}
 function entregasReceita(){
   const filtro = FILTRO_ANO.entregas;
   const todos = entLancTodos();
@@ -3225,20 +3265,30 @@ function entregasReceita(){
     ? DATA.entregas
     : computarEntregasStats(todos.filter(r=>r.d.startsWith(filtro)));
   const vazio = todos.length === 0;
+  const R = vazio ? null : entResumoAno(filtro, todos, e);
+  if(R) e.mediaMensal = R.mediaRec;   // linha de média do gráfico mensal
+  const semAno = !vazio && filtro !== "todos" && !e.mensalLabels.length;
   return `
     <div class="page-head">
       <h2>Entregas</h2>
       <p>Coletas e entregas — receita, viagens e ranking por motorista, cliente e transportadora${e.mensalLabels.length ? ` — ${e.mensalLabels[0]} a ${e.mensalLabels[e.mensalLabels.length-1]}` : ""}</p>
-      ${montarFiltroAno("entregas", todos)}
+      ${entFiltroAno(todos)}
     </div>
-    ${vazio ? `
+    ${semAno ? `<div class="panel"><div class="empty-state" style="padding:22px;"><div class="glyph">📅</div><h4>${filtro} ainda sem entregas realizadas</h4>
+      <p>Os números de ${filtro} aparecem aqui conforme as entregas da <b>Programação diária</b> forem marcadas como ✅ realizadas. Para ver o ano anterior, clique em ${Number(filtro)-1} acima.</p></div></div>` : ""}
+    ${vazio || semAno ? (vazio ? `
     <div class="panel">
       <div class="empty-state" style="padding:24px;"><div class="glyph">🚚</div><p>Nenhuma entrega importada ainda. Vá em <b>Entrada de Dados → Entregas</b> pra importar a planilha ou lançar uma operação avulsa.</p></div>
-    </div>` : `
+    </div>` : "") : `
     <div class="kpi-grid">
-      <div class="kpi"><div class="lbl">Total de Receitas</div><div class="val">${fmtBRL(e.totalReceitas)}</div></div>
-      <div class="kpi"><div class="lbl">Soma de Viagens</div><div class="val">${fmtNum(e.totalViagens)}</div></div>
-      <div class="kpi"><div class="lbl">Ticket Médio</div><div class="val">${fmtBRL2(e.ticketMedio)}</div></div>
+      <div class="kpi"><div class="lbl">Total de Receitas ${filtro === "todos" ? "" : filtro}</div><div class="val">${fmtBRL(e.totalReceitas)}</div>
+        ${R.comp ? entDelta(R.comp.rec, `vs ${R.comp.ant}${R.comp.parcial ? " no mesmo período" : ""}`) : entSub(`${R.n} ${R.n === 1 ? "mês" : "meses"} com lançamento`)}</div>
+      <div class="kpi"><div class="lbl">Média Mensal de Receita</div><div class="val">${fmtBRL(R.mediaRec)}</div>${entSub(`por mês · média de ${R.n} ${R.n === 1 ? "mês" : "meses"}${R.fechados ? " fechados" : ""}`)}</div>
+      <div class="kpi"><div class="lbl">Soma de Viagens</div><div class="val">${fmtNum(e.totalViagens)}</div>
+        ${R.comp ? entDelta(R.comp.vg, `vs ${R.comp.ant}`) : ""}${entSub(`média de ${fmtNum(Math.round(R.mediaVg))} viagens/mês`)}</div>
+      <div class="kpi"><div class="lbl">Ticket Médio</div><div class="val">${fmtBRL2(e.ticketMedio)}</div>${entSub("receita ÷ viagens")}</div>
+      ${R.mes ? `<div class="kpi" style="border-color:rgba(208,2,27,.35);"><div class="lbl">Mês atual · ${R.mesNome}</div><div class="val">${fmtBRL(R.mes.rec)}</div>
+        ${R.mes.esperado && R.fechados ? entDelta((R.mes.rec - R.mes.esperado) / R.mes.esperado * 100, "vs ritmo da média") : ""}${entSub(`${fmtNum(R.mes.vg)} viagens até hoje`)}</div>` : ""}
     </div>
     <div class="grid-2">
       <div class="panel">
@@ -3285,10 +3335,14 @@ function entregasReceitaCharts(){
   if(!e.mensalLabels || e.mensalLabels.length === 0) return; // nada pra desenhar antes da 1ª importação/lançamento
   mkChart("ch-ent-mensal", {
     type:"bar",
-    data:{ labels:e.mensalLabels, datasets:[{ data:e.mensalValor, backgroundColor:COLORS.amber, borderRadius:5 }]},
+    data:{ labels:e.mensalLabels, datasets:[{ data:e.mensalValor, backgroundColor:COLORS.amber, borderRadius:5, order:2 },
+      // linha tracejada com a média mensal do período filtrado
+      ...(e.mensalValor.length > 1 ? [{ type:"line", label:"Média mensal", data:e.mensalValor.map(()=>Math.round(e.mediaMensal || sumArr(e.mensalValor)/e.mensalValor.length)),
+        borderColor:COLORS.red, borderWidth:2, borderDash:[6,5], pointRadius:0, fill:false, order:1,
+        datalabels:{ display:(c)=>c.dataIndex === c.dataset.data.length-1, align:"top", anchor:"end", color:COLORS.red, font:{size:10, weight:800}, formatter:(v)=>"média " + fmtLabelBRL(v) } }] : [])]},
     options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false},
         datalabels:{ display:true, anchor:"end", align:"top", offset:2, color:COLORS.ink, font:{size:10, weight:700}, formatter:fmtLabelBRL } },
-      layout:{ padding:{ top:18 } },
+      layout:{ padding:{ top:18, right:62 } },
       scales:{ y:{grid:{color:COLORS.grid}, ticks:{callback:v=>fmtMil(v)}}, x:{grid:{display:false}} } }
   });
   const totalTipo = sumArr(e.porTipo.map(t=>t.valor));
