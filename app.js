@@ -3219,6 +3219,11 @@ function infracoesChartsBase(){
 /* -------------------- ENTREGAS -------------------- */
 // Aba "Receita e viagens" (planilha importada) — a tela Entregas em si é montada mais abaixo, junto com a Programação diária
 // Cartões do topo: total, média mensal, viagens, ticket médio, mês atual e comparação com o ano anterior
+// Meta mensal de receita das Entregas (R$ por mês, jan → dez). Para um ano novo, acrescente uma linha aqui.
+const ENT_METAS = {
+  "2027": [230000, 230000, 230000, 230000, 230000, 230000,    // 1º semestre: R$ 230 mil por mês
+           240000, 240000, 240000, 240000, 240000, 240000],   // 2º semestre: R$ 240 mil por mês
+};
 function entResumoAno(filtro, todos, e){
   const hoje = new Date(), anoAtual = String(hoje.getFullYear()), mesAtual = frotaHojeISO().slice(0,7);
   const doFiltro = filtro === "todos" ? todos : todos.filter(r=>r.d.startsWith(filtro));
@@ -3243,14 +3248,29 @@ function entResumoAno(filtro, todos, e){
   // mês em andamento comparado com o ritmo da média (média × dias já passados ÷ dias do mês)
   const fracMes = hoje.getDate() / new Date(hoje.getFullYear(), hoje.getMonth()+1, 0).getDate();
   const mes = doMes ? { rec: sumArr(doMes.map(r=>r.v)), vg: sumArr(doMes.map(r=>r.qnt||1)), esperado: mediaRec * fracMes } : null;
-  return { n, fechados, mediaRec, mediaVg, comp, mes, mesNome: MONTH_ABBR[hoje.getMonth()] + "/" + anoAtual.slice(2) };
+  // meta: no ano em curso, acumulada até hoje (meses fechados inteiros + o mês atual proporcional aos dias)
+  let meta = null;
+  const metas = ENT_METAS[filtro];
+  if(metas && filtro <= anoAtual){
+    const mIdx = filtro === anoAtual ? hoje.getMonth() : 12;
+    const acum = sumArr(metas.slice(0, mIdx)) + (filtro === anoAtual ? metas[mIdx] * fracMes : 0);
+    const realAcum = sumArr(doFiltro.map(r=>r.v));
+    meta = { ano: sumArr(metas), acum, realAcum, pctAcum: acum ? realAcum / acum * 100 : null, pctAno: realAcum / sumArr(metas) * 100,
+      mes: filtro === anoAtual ? metas[mIdx] : null };
+    if(mes && meta.mes){ mes.meta = meta.mes; mes.pctMeta = mes.rec / meta.mes * 100; mes.pctEsperado = fracMes * 100; }
+  }
+  return { n, fechados, mediaRec, mediaVg, comp, mes, meta, mesNome: MONTH_ABBR[hoje.getMonth()] + "/" + anoAtual.slice(2) };
 }
 function entDelta(pct, txt){
   if(pct == null || !isFinite(pct)) return "";
   const cor = pct > 0.05 ? "#15803D" : pct < -0.05 ? "#B91C1C" : "var(--ink-soft)", seta = pct > 0.05 ? "▲" : pct < -0.05 ? "▼" : "●";
-  return `<div class="delta" style="color:${cor};">${seta} ${pct > 0 ? "+" : ""}${pct.toFixed(1).replace(".", ",")}% ${txt}</div>`;
+  return `<div class="delta" style="color:${cor}; display:flex;">${seta} ${pct > 0 ? "+" : ""}${pct.toFixed(1).replace(".", ",")}% ${txt}</div>`;
 }
-const entSub = (t) => `<div class="delta flat" style="font-weight:500;">${t}</div>`;
+const entSub = (t) => `<div class="delta flat" style="font-weight:500; display:block;">${t}</div>`;
+// barra de progresso; "ref" = quanto já devia ter sido atingido (no mês em andamento, proporcional aos dias) — marcado com um traço
+const entBarra = (pct, ref = 100) => { const r = ref ? pct / ref * 100 : pct, c = r >= 100 ? "#15803D" : r >= 85 ? "#E1971F" : "#D0021B";
+  return `<div style="position:relative; height:7px; border-radius:99px; background:rgba(0,0,0,.08); margin-top:8px; overflow:hidden;"><i style="display:block; height:100%; width:${Math.min(100, Math.max(0, pct||0)).toFixed(1)}%; background:${c}; border-radius:99px;"></i>${ref < 100 ? `<b style="position:absolute; top:0; bottom:0; left:${ref.toFixed(1)}%; width:2px; background:#17181C;"></b>` : ""}</div>`; };
+const entPct = (v) => (v||0).toLocaleString("pt-BR", { maximumFractionDigits:1 }) + "%";
 function entFiltroAno(todos){
   const anoAtual = String(new Date().getFullYear());
   const anos = [...new Set([...todos.map(r=>r.d.slice(0,4)), anoAtual])].sort();
@@ -3267,6 +3287,7 @@ function entregasReceita(){
   const vazio = todos.length === 0;
   const R = vazio ? null : entResumoAno(filtro, todos, e);
   if(R) e.mediaMensal = R.mediaRec;   // linha de média do gráfico mensal
+  e.metaAno = filtro !== "todos" ? (ENT_METAS[filtro] || null) : null;   // linha de meta + 12 meses no gráfico
   const semAno = !vazio && filtro !== "todos" && !e.mensalLabels.length;
   return `
     <div class="page-head">
@@ -3275,12 +3296,13 @@ function entregasReceita(){
       ${entFiltroAno(todos)}
     </div>
     ${semAno ? `<div class="panel"><div class="empty-state" style="padding:22px;"><div class="glyph">📅</div><h4>${filtro} ainda sem entregas realizadas</h4>
-      <p>Os números de ${filtro} aparecem aqui conforme as entregas da <b>Programação diária</b> forem marcadas como ✅ realizadas. Para ver o ano anterior, clique em ${Number(filtro)-1} acima.</p></div></div>` : ""}
+      <p>Os números de ${filtro} aparecem aqui conforme as entregas da <b>Programação diária</b> forem marcadas como ✅ realizadas. Para ver o ano anterior, clique em ${Number(filtro)-1} acima.</p>
+      ${ENT_METAS[filtro] ? `<p style="margin-top:8px;">🎯 Meta de ${filtro}: <b>${fmtBRL(ENT_METAS[filtro][0])}/mês</b> no 1º semestre e <b>${fmtBRL(ENT_METAS[filtro][6])}/mês</b> no 2º semestre.</p>` : ""}</div></div>` : ""}
     ${vazio || semAno ? (vazio ? `
     <div class="panel">
       <div class="empty-state" style="padding:24px;"><div class="glyph">🚚</div><p>Nenhuma entrega importada ainda. Vá em <b>Entrada de Dados → Entregas</b> pra importar a planilha ou lançar uma operação avulsa.</p></div>
     </div>` : "") : `
-    <div class="kpi-grid">
+    <div class="kpi-grid" ${R.meta ? `style="grid-template-columns:repeat(auto-fit, minmax(min(100%, 290px), 1fr));"` : ""}>
       <div class="kpi"><div class="lbl">Total de Receitas ${filtro === "todos" ? "" : filtro}</div><div class="val">${fmtBRL(e.totalReceitas)}</div>
         ${R.comp ? entDelta(R.comp.rec, `vs ${R.comp.ant}${R.comp.parcial ? " no mesmo período" : ""}`) : entSub(`${R.n} ${R.n === 1 ? "mês" : "meses"} com lançamento`)}</div>
       <div class="kpi"><div class="lbl">Média Mensal de Receita</div><div class="val">${fmtBRL(R.mediaRec)}</div>${entSub(`por mês · média de ${R.n} ${R.n === 1 ? "mês" : "meses"}${R.fechados ? " fechados" : ""}`)}</div>
@@ -3288,7 +3310,11 @@ function entregasReceita(){
         ${R.comp ? entDelta(R.comp.vg, `vs ${R.comp.ant}`) : ""}${entSub(`média de ${fmtNum(Math.round(R.mediaVg))} viagens/mês`)}</div>
       <div class="kpi"><div class="lbl">Ticket Médio</div><div class="val">${fmtBRL2(e.ticketMedio)}</div>${entSub("receita ÷ viagens")}</div>
       ${R.mes ? `<div class="kpi" style="border-color:rgba(208,2,27,.35);"><div class="lbl">Mês atual · ${R.mesNome}</div><div class="val">${fmtBRL(R.mes.rec)}</div>
-        ${R.mes.esperado && R.fechados ? entDelta((R.mes.rec - R.mes.esperado) / R.mes.esperado * 100, "vs ritmo da média") : ""}${entSub(`${fmtNum(R.mes.vg)} viagens até hoje`)}</div>` : ""}
+        ${R.mes.meta ? `${entSub(`<b style="color:var(--ink);">${entPct(R.mes.pctMeta)}</b> da meta de ${fmtBRL(R.mes.meta)}`)}${entBarra(R.mes.pctMeta, R.mes.pctEsperado)}${entSub(`esperado até hoje: ${entPct(R.mes.pctEsperado)} (traço)`)}`
+          : R.mes.esperado && R.fechados ? entDelta((R.mes.rec - R.mes.esperado) / R.mes.esperado * 100, "vs ritmo da média") : ""}${entSub(`${fmtNum(R.mes.vg)} viagens até hoje`)}</div>` : ""}
+      ${R.meta ? `<div class="kpi" style="border-color:rgba(21,128,61,.4);"><div class="lbl">🎯 Meta × realizado ${filtro}</div><div class="val" style="color:${R.meta.pctAcum >= 100 ? "#15803D" : R.meta.pctAcum >= 85 ? "#B45309" : "#B91C1C"};">${entPct(R.meta.pctAcum)}</div>
+        ${entSub(`${fmtBRL(R.meta.realAcum)} de ${fmtBRL(R.meta.acum)} ${filtro === String(new Date().getFullYear()) ? "até hoje" : "no ano"}`)}${entBarra(R.meta.pctAcum)}
+        ${entSub(`${entPct(R.meta.pctAno)} da meta do ano (${fmtBRL(R.meta.ano)})`)}</div>` : ""}
     </div>
     <div class="grid-2">
       <div class="panel">
@@ -3333,17 +3359,36 @@ function entregasReceita(){
 function entregasReceitaCharts(){
   const e = entregasView || DATA.entregas;
   if(!e.mensalLabels || e.mensalLabels.length === 0) return; // nada pra desenhar antes da 1ª importação/lançamento
+  // ano com meta: eixo com os 12 meses (os que ainda não chegaram ficam vazios) e a linha da meta
+  let labels = e.mensalLabels, valores = e.mensalValor, metaSerie = null;
+  if(e.metaAno){
+    const yy = e.mensalLabels[0].split("/")[1];
+    labels = MONTH_ABBR.map(m=>m + "/" + yy);
+    valores = labels.map(l=>{ const i = e.mensalLabels.indexOf(l); return i >= 0 ? e.mensalValor[i] : null; });
+    metaSerie = e.metaAno;
+  }
+  const corBarra = metaSerie ? valores.map((v,i)=>v == null ? COLORS.amber : v >= metaSerie[i] ? "#15803D" : COLORS.amber) : COLORS.amber;
   mkChart("ch-ent-mensal", {
     type:"bar",
-    data:{ labels:e.mensalLabels, datasets:[{ data:e.mensalValor, backgroundColor:COLORS.amber, borderRadius:5, order:2 },
+    data:{ labels, datasets:[{ data:valores, backgroundColor:corBarra, borderRadius:5, order:3 },
+      // meta mensal (degrau verde)
+      ...(metaSerie ? [{ type:"line", label:"Meta", data:metaSerie, stepped:"middle", borderColor:"#15803D", borderWidth:2.5, pointRadius:0, fill:false, order:1,
+        datalabels:{ display:false } }] : []),
       // linha tracejada com a média mensal do período filtrado
-      ...(e.mensalValor.length > 1 ? [{ type:"line", label:"Média mensal", data:e.mensalValor.map(()=>Math.round(e.mediaMensal || sumArr(e.mensalValor)/e.mensalValor.length)),
-        borderColor:COLORS.red, borderWidth:2, borderDash:[6,5], pointRadius:0, fill:false, order:1,
-        datalabels:{ display:(c)=>c.dataIndex === c.dataset.data.length-1, align:"top", anchor:"end", color:COLORS.red, font:{size:10, weight:800}, formatter:(v)=>"média " + fmtLabelBRL(v) } }] : [])]},
-    options:{ responsive:true, maintainAspectRatio:false, plugins:{legend:{display:false},
-        datalabels:{ display:true, anchor:"end", align:"top", offset:2, color:COLORS.ink, font:{size:10, weight:700}, formatter:fmtLabelBRL } },
-      layout:{ padding:{ top:18, right:62 } },
-      scales:{ y:{grid:{color:COLORS.grid}, ticks:{callback:v=>fmtMil(v)}}, x:{grid:{display:false}} } }
+      ...(e.mensalValor.length > 1 ? [{ type:"line", label:"Média mensal", data:valores.map(()=>Math.round(e.mediaMensal || sumArr(e.mensalValor)/e.mensalValor.length)),
+        borderColor:COLORS.red, borderWidth:2, borderDash:[6,5], pointRadius:0, fill:false, order:2,
+        datalabels:metaSerie ? { display:false } : { display:(c)=>c.dataIndex === c.dataset.data.length-1, align:"top", anchor:"end", color:COLORS.red, font:{size:10, weight:800}, formatter:(v)=>"média " + fmtLabelBRL(v) } }] : [])]},
+    options:{ responsive:true, maintainAspectRatio:false, plugins:{
+        // com meta: legenda só das linhas (meta e média), com o valor
+        legend: metaSerie ? { display:true, position:"top", align:"end", labels:{ boxWidth:18, boxHeight:2, font:{size:10.5, weight:700},
+          filter:(it)=>it.datasetIndex > 0, generateLabels:(ch)=>Chart.defaults.plugins.legend.labels.generateLabels(ch).map(l=>{ const ds = ch.data.datasets[l.datasetIndex];
+            if(ds.label === "Meta") l.text = `Meta: ${fmtLabelBRL(ds.data[0])} (1º sem) · ${fmtLabelBRL(ds.data[6])} (2º sem)`;
+            if(ds.label === "Média mensal") l.text = `Média mensal: ${fmtLabelBRL(ds.data[0])}`;
+            return l; }) } } : { display:false },
+        datalabels:{ display:(c)=>c.dataset.data[c.dataIndex] != null, anchor:"end", align:"top", offset:2, color:COLORS.ink, font:{size:10, weight:700}, formatter:fmtLabelBRL } },
+      layout:{ padding:{ top:18, right:metaSerie ? 8 : 62 } },
+      scales:{ y:{grid:{color:COLORS.grid}, ticks:{callback:v=>fmtMil(v)}, ...(metaSerie ? { suggestedMax:Math.max(...metaSerie, ...valores.filter(v=>v!=null)) * 1.12 } : {})},
+        x:{grid:{display:false}, ticks:metaSerie ? { autoSkip:false, maxRotation:0, font:{size:10} } : {}} } }
   });
   const totalTipo = sumArr(e.porTipo.map(t=>t.valor));
   mkChart("ch-ent-tipo", {
