@@ -10978,7 +10978,8 @@ async function oseCarregar(){
       itens:r.itens||[], obs:r.obs||"", referencia:r.referencia||"", liderPor:(r.lider_por||"").split("@")[0], liderEm:r.lider_em||"",
       emitidaEm:r.emitida_em||"", emitidaPor:(r.emitida_por||"").split("@")[0], por:(r.criado_por||r.atualizado_por||"").split("@")[0],
       assinadaEm:r.assinada_em||"", nfNumero:r.nf_numero||"", nfId:r.nf_id||null, nfEm:r.nf_em||"" }));
-    if(s) OSE.servicos = s.map(x=>({ cod:Number(x.cod), servico:x.servico, grupo:x.grupo||"", mo:x.mo!=null ? Number(x.mo) : null, mat:x.mat!=null ? Number(x.mat) : null })).sort((a,b)=>a.cod-b.cod);
+    // um código só uma vez na lista (se o banco tiver sobra de importação antiga, não aparece repetido)
+    if(s) OSE.servicos = [...new Map(s.map(x=>[Number(x.cod), x])).values()].map(x=>({ cod:Number(x.cod), servico:x.servico, grupo:x.grupo||"", mo:x.mo!=null ? Number(x.mo) : null, mat:x.mat!=null ? Number(x.mat) : null })).sort((a,b)=>a.cod-b.cod);
     if(c) OSE.carretas = c.map(x=>({ placa:x.placa, frota:String(x.frota) }));
     if(cfg && !cfg.error && cfg.data && cfg.data.valor){ OSE.cfg = cfg.data.valor; OSE.cfgSalvo = true; }
   }
@@ -11627,9 +11628,24 @@ window.oseSalvarCfg = async () => {
 };
 
 /* ---------- Importar a tabela de serviços (planilha "TABELA DE SERVIÇO 2026 - CARRETA") ---------- */
+let OSE_IMPORTANDO = false;
+// Troca a tabela inteira pela importação nova: apaga TUDO (inclusive restos de importações antigas que
+// ficaram duplicadas), grava a lista nova e confere. Se a gravação falhar, devolve a tabela antiga.
+async function oseSubstituirServicos(unicos){
+  const antigos = await sbFetchAll("os_servicos");
+  const { data:apagados, error:eDel } = await sb.from("os_servicos").delete().not("id", "is", null).select("id");
+  if(eDel) throw eDel;
+  if((apagados||[]).length < antigos.length) throw new Error("Não consegui apagar a tabela antiga (sem permissão). Só Diretoria e Coordenação podem importar a tabela de serviços.");
+  try{ await sbBulkInsert("os_servicos", unicos); }
+  catch(e){ try{ await sbBulkInsert("os_servicos", antigos); }catch(e2){} throw e; }
+  const { count } = await sb.from("os_servicos").select("id", { count:"exact", head:true });
+  if(count != null && count !== unicos.length) throw new Error(`A tabela ficou com ${count} linhas, mas a planilha tem ${unicos.length}. Importe de novo.`);
+}
 window.oseImportarTabela = async () => {
   const file = document.getElementById("ose-tab-file")?.files[0], st = document.getElementById("ose-tab-st");
   if(!file){ st.textContent = "⚠ Escolha o arquivo primeiro."; return; }
+  if(OSE_IMPORTANDO){ st.textContent = "Aguarde, a importação ainda está em andamento..."; return; }
+  OSE_IMPORTANDO = true;
   st.textContent = "Lendo planilha...";
   try{
     const wb = XLSX.read(await file.arrayBuffer(), { type:"array" }), servicos = [];
@@ -11643,10 +11659,11 @@ window.oseImportarTabela = async () => {
     });
     const vistos = new Set(), unicos = servicos.filter(s=>vistos.has(s.cod) ? false : vistos.add(s.cod));
     if(!unicos.length){ st.textContent = "⚠ Não encontrei a tabela de serviços (colunas CÓD / SERVIÇOS / M.OBRA / MATERIAL)."; return; }
-    if(sb){ st.textContent = `Gravando ${unicos.length} serviços no banco...`; await sbSubstituirTabela("os_servicos", unicos); }
+    if(sb){ st.textContent = `Gravando ${unicos.length} serviços no banco...`; await oseSubstituirServicos(unicos); }
     OSE.servicos = unicos.sort((a,b)=>a.cod-b.cod); oseSalvarLocal();
     st.innerHTML = `✓ <b>${unicos.length}</b> serviços importados.`; toast("Tabela de serviços importada ✓"); setTimeout(()=>oseRedesenhar(), 700);
   }catch(e){ st.innerHTML = "⚠ " + (e.message||e); }
+  finally{ OSE_IMPORTANDO = false; }
 };
 
 /* ---------- Tela: Emissão de NF › Emissão de O.S ---------- */
