@@ -12838,6 +12838,127 @@ function hepPorDia(ls){
   return Object.entries(por).sort((a,b)=>a[0].localeCompare(b[0]));
 }
 
+/* ---------- Relatório em PDF: motoristas com mais de 6 h extras no dia ----------
+   O ponto não traz a função: ela vem do Organograma (ou da planilha de Hora Extra em R$), pelo nome. Quem não é
+   identificado entra no relatório, e a lista de conferência da tela permite marcar/desmarcar (fica salvo no navegador). */
+const HEP_REL_MIN = 6 * 60, HEP_REL_LOCAL = "avance_he_rel_motoristas_v1";
+let HEP_REL_ABERTO = false, HEP_REL_GERANDO = false;
+let HEP_REL_MARCA = {}; try{ HEP_REL_MARCA = JSON.parse(localStorage.getItem(HEP_REL_LOCAL) || "{}") || {}; }catch(e){}
+const hepPalavras = (s) => nfSemAcento(s).replace(/[^A-Z0-9 ]/g, " ").split(/\s+/).filter(w=>w && !["DE","DA","DO","DOS","DAS","E"].includes(w));
+// o nome do cadastro (curto: "Manoel N.", "José Figue") combina com o do ponto (completo, mas cortado no fim)?
+function hepNomeBate(ponto, cad){
+  const p = hepPalavras(ponto), q = hepPalavras(cad);
+  if(!p.length || !q.length || p[0] !== q[0]) return 0;
+  let i = 0, n = 1;
+  for(const w of q.slice(1)){
+    let j = i + 1; while(j < p.length && !(p[j].startsWith(w) || (j === p.length-1 && w.startsWith(p[j])))) j++;
+    if(j >= p.length){ if(i === p.length-1) break; return 0; }   // sobrenome diferente: é outra pessoa
+    i = j; n++;
+  }
+  return n;
+}
+function hepFuncaoDe(nome, fontes){
+  for(const lista of fontes){
+    let melhor = 0, fs = new Set();
+    lista.forEach(x=>{ const n = hepNomeBate(nome, x.nome); if(!n || n < melhor) return; if(n > melhor){ melhor = n; fs = new Set(); } fs.add(nfSemAcento(x.funcao)); });
+    if(fs.size && [...fs].every(f=>/MOTORISTA/.test(f))) return "Motorista";
+    if(fs.size === 1) return [...fs][0].charAt(0) + [...fs][0].slice(1).toLowerCase();
+  }
+  return "";
+}
+// todos com algum dia acima de 6 h no mês, do maior para o menor (horas somadas nesses dias)
+function hepRelPessoas(){
+  const fontes = [ORG.lista.filter(x=>x.funcao), heLanc().filter(x=>x.funcao).map(x=>({ nome:x.colaborador, funcao:x.funcao }))];
+  return hepDoMes().map(c=>{
+    const acima = c.dias.filter(d=>d.total > HEP_REL_MIN);
+    if(!acima.length) return null;
+    const funcao = hepFuncaoDe(c.nome, fontes), marca = HEP_REL_MARCA[c.matricula];
+    return { c, acima, funcao, horas:acima.reduce((t,d)=>t+d.total, 0), maior:Math.max(...acima.map(d=>d.total)), entra: marca != null ? marca : (!funcao || funcao === "Motorista") };
+  }).filter(Boolean).sort((a,b)=>b.horas-a.horas || a.c.nome.localeCompare(b.c.nome));
+}
+window.hepRelMarcar = (mat, v) => { HEP_REL_MARCA[mat] = v; try{ localStorage.setItem(HEP_REL_LOCAL, JSON.stringify(HEP_REL_MARCA)); }catch(e){}
+  const r = document.getElementById("hep-rel-res"); if(r) r.innerHTML = hepRelResumo(hepRelPessoas()); };
+function hepRelResumo(ps){ const on = ps.filter(p=>p.entra);
+  return `<b>${on.length}</b> motorista(s) com mais de 6 h extras em algum dia de <b>${hepNomeMes(HEP_COMP)}</b> · <b>${on.reduce((t,p)=>t+p.acima.length, 0)}</b> ocorrência(s)`; }
+function hepRelPainel(comps){
+  // as funções vêm do Organograma: carrega uma vez e redesenha
+  if(!ORG.carregado && !ORG.carregando) orgCarregar().then(()=>{ if(document.getElementById("hep-rel")){ const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y); } });
+  const ps = hepRelPessoas(), sem = ps.filter(p=>!p.funcao).length;
+  return `<div class="panel" id="hep-rel" style="margin-bottom:16px;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap;">
+      <div><h3 style="margin:0;">🖨️ Relatório: motoristas com mais de 6 h extras no dia</h3><div class="hint" id="hep-rel-res" style="margin:4px 0 0;">${hepRelResumo(ps)}</div></div>
+      <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
+        <label class="frota-data">Mês do relatório <select onchange="hepSetComp(this.value)">${comps.map(m=>`<option value="${m}" ${m===HEP_COMP?"selected":""}>${hepNomeMes(m)}</option>`).join("")}</select></label>
+        <button class="os-btn green" onclick="hepRelatorio(true)">🖨️ Gerar e imprimir</button><button class="os-btn" onclick="hepRelatorio(false)">⬇️ Baixar PDF</button></div>
+    </div>
+    ${ps.length ? `<details style="margin-top:10px;" ${HEP_REL_ABERTO ? "open" : ""} ontoggle="HEP_REL_ABERTO = this.open">
+      <summary style="cursor:pointer; font-weight:700; font-size:13px;">👥 Conferir quem entra no relatório${sem ? ` <span class="badge amber">${sem} sem função identificada</span>` : ""}</summary>
+      <div class="hint" style="margin:8px 0;">A função vem do Organograma. Quem não foi encontrado lá entra marcado: desmarque se não for motorista. A escolha fica salva neste computador.</div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(250px,1fr)); gap:4px 14px; max-height:280px; overflow:auto;">
+        ${[...ps].sort((a,b)=>(a.funcao?1:0)-(b.funcao?1:0) || a.c.nome.localeCompare(b.c.nome)).map(p=>`<label style="display:flex; gap:8px; align-items:center; font-size:12.5px; cursor:pointer;">
+          <input type="checkbox" ${p.entra ? "checked" : ""} onchange="hepRelMarcar('${p.c.matricula}', this.checked)"><span>${osEsc(p.c.nome)} <span style="color:${p.funcao ? "var(--ink-soft)" : "#B45309"};">· ${osEsc(p.funcao || "sem função")}</span></span></label>`).join("")}
+      </div></details>` : ""}
+  </div>`;
+}
+function hepRelPDF(ps){
+  const { jsPDF } = window.jspdf, doc = new jsPDF({ unit:"mm", format:"a4", orientation:"landscape" }), W = doc.internal.pageSize.getWidth(), M = 8;
+  const ls = hepDoMes(), ini = ls.reduce((a,r)=>r.periodo_ini < a ? r.periodo_ini : a, ls[0].periodo_ini), fim = ls.reduce((a,r)=>r.periodo_fim > a ? r.periodo_fim : a, ls[0].periodo_fim);
+  const dias = []; for(let d = ini; d <= fim && dias.length < 35; d = nfeAddDias(d, 1)) dias.push(d);
+  const fds = (d) => [0,6].includes(hepDow(d)), ocor = ps.reduce((t,p)=>t+p.acima.length, 0), horas = ps.reduce((t,p)=>t+p.horas, 0);
+  const cab = (sub) => { doc.setFillColor(208, 2, 27); doc.rect(0, 0, W, 4, "F");
+    doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.setTextColor(20, 20, 26); doc.text("AVANCE LOGÍSTICA INTEGRADA", M, 12);
+    doc.setFontSize(11); doc.setTextColor(208, 2, 27); doc.text(`Motoristas com mais de 6 horas extras no dia — ${hepNomeMes(HEP_COMP)}`, M, 18);
+    doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(90, 90, 100); doc.text(sub, M, 23);
+    doc.text(`Período do ponto: ${fmtDataBR(ini)} a ${fmtDataBR(fim)}`, W-M, 12, { align:"right" });
+    doc.setFont("helvetica", "bold"); doc.setTextColor(20, 20, 26); doc.text(`${ps.length} motoristas  ·  ${ocor} ocorrências  ·  ${hepH(horas)}`, W-M, 18, { align:"right" }); };
+  // 1) motorista × dia
+  const t1 = "Do maior para o menor em horas. Em vermelho: dias acima de 6h. Em cinza: dias com hora extra de até 6h.";
+  const nD = dias.length, wD = (W - 2*M - 6 - 43 - 11 - 14 - 12) / nD;
+  const valor = ps.map(p=>Object.fromEntries(p.c.dias.map(d=>[d.data, d.total])));
+  doc.autoTable({ startY:27, margin:{ left:M, right:M, top:27, bottom:11 }, theme:"grid", rowPageBreak:"avoid", showFoot:"lastPage",
+    head:[["#", "Motorista", ...dias.map(d=>`${HEP_SEM[hepDow(d)]}\n${d.slice(8,10)}`), "Dias\n+6h", "Horas\n(+6h)", "Maior\ndia"]],
+    body:ps.map((p,i)=>[i+1, p.c.nome, ...dias.map(d=>valor[i][d] ? hepHora(valor[i][d]) : ""), p.acima.length, hepHora(p.horas), hepHora(p.maior)]),
+    foot:[["", "Motoristas acima de 6h", ...dias.map(d=>valor.filter(v=>v[d] > HEP_REL_MIN).length || ""), ocor, hepHora(horas), hepHora(Math.max(...ps.map(p=>p.maior)))]],
+    styles:{ fontSize:nD > 28 ? 5.8 : 6.4, cellPadding:{ top:1, bottom:1, left:0.2, right:0.2 }, halign:"center", valign:"middle", lineColor:[205,205,212], lineWidth:0.1, textColor:[20,20,26], overflow:"hidden" },
+    headStyles:{ fillColor:[23,24,28], textColor:[255,255,255], fontStyle:"bold" }, footStyles:{ fillColor:[238,238,242], textColor:[20,20,26], fontStyle:"bold" },
+    columnStyles:{ 0:{ cellWidth:6 }, 1:{ cellWidth:43, halign:"left", fontStyle:"bold" }, ...Object.fromEntries(dias.map((_,i)=>[i+2, { cellWidth:wD }])),
+      [nD+2]:{ cellWidth:11, fontStyle:"bold" }, [nD+3]:{ cellWidth:14, fontStyle:"bold" }, [nD+4]:{ cellWidth:12, fontStyle:"bold" } },
+    didParseCell:(c)=>{ const k = c.column.index - 2, d = dias[k];
+      if(c.column.index === 1) { c.cell.styles.halign = "left"; c.cell.styles.cellPadding = { top:1, bottom:1, left:1, right:0.5 }; }
+      if(c.section === "head" && d && fds(d)) c.cell.styles.fillColor = [208,2,27];
+      if(c.section === "body" && d){ const v = valor[c.row.index][d];
+        if(v > HEP_REL_MIN){ c.cell.styles.fillColor = [251,214,218]; c.cell.styles.textColor = [160,0,20]; c.cell.styles.fontStyle = "bold"; }
+        else { c.cell.styles.textColor = [150,150,160]; if(fds(d)) c.cell.styles.fillColor = [247,247,249]; } } },
+    didDrawPage:()=>cab(t1) });
+  // 2) dia a dia: em cada dia, do motorista com mais horas para o com menos
+  const porDia = dias.map(d=>({ d, l:ps.map((p,i)=>({ nome:p.c.nome, min:valor[i][d] || 0 })).filter(x=>x.min > HEP_REL_MIN).sort((a,b)=>b.min-a.min || a.nome.localeCompare(b.nome)) })).filter(x=>x.l.length);
+  // quebra a linha só entre um motorista e outro (nunca no meio do nome)
+  const juntar = (its) => { doc.setFont("helvetica", "normal"); doc.setFontSize(7.2); const larg = W - 2*M - 90 - 6, ln = [];
+    its.forEach(t=>{ const u = ln.length ? `${ln[ln.length-1]}  ·  ${t}` : t; if(ln.length && doc.getTextWidth(u) <= larg) ln[ln.length-1] = u; else ln.push(t); }); return ln.join("\n"); };
+  doc.addPage();
+  doc.autoTable({ startY:27, margin:{ left:M, right:M, top:27, bottom:11 }, theme:"grid", rowPageBreak:"avoid",
+    head:[["Dia", "Qtd", "Maior do dia", "Horas", "Demais motoristas acima de 6h, do maior para o menor"]],
+    body:porDia.map(x=>[`${HEP_SEM[hepDow(x.d)]} ${hepDM(x.d)}`, x.l.length, x.l[0].nome, hepHora(x.l[0].min), juntar(x.l.slice(1).map(m=>`${m.nome} ${hepHora(m.min)}`)) || "-"]),
+    styles:{ fontSize:7.2, cellPadding:1.5, valign:"middle", lineColor:[190,190,198], lineWidth:0.15, textColor:[20,20,26] }, headStyles:{ fillColor:[23,24,28], textColor:[255,255,255] },
+    columnStyles:{ 0:{ cellWidth:19, fontStyle:"bold" }, 1:{ cellWidth:10, halign:"center" }, 2:{ cellWidth:48, fontStyle:"bold", textColor:[160,0,20] }, 3:{ cellWidth:13, halign:"center", fontStyle:"bold", textColor:[160,0,20] } },
+    didParseCell:(c)=>{ if(c.section === "body" && c.column.index === 0 && fds(porDia[c.row.index].d)) c.cell.styles.textColor = [208,2,27]; },
+    didDrawPage:()=>cab("Dia a dia: quem passou de 6 horas extras em cada dia.") });
+  const np = doc.internal.getNumberOfPages();
+  for(let i = 1; i <= np; i++){ doc.setPage(i); doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(140, 140, 150);
+    doc.text(`Fonte: Poliponto, Relatório de Extras Abonadas · Gerado em ${fmtDataBR(frotaHojeISO())} às ${frotaHora()}`, M, 205); doc.text(`Página ${i} de ${np}`, W-M, 205, { align:"right" }); }
+  return doc;
+}
+window.hepRelatorio = async (imprimir) => {
+  if(HEP_REL_GERANDO) return;
+  const ps = hepRelPessoas().filter(p=>p.entra);
+  if(!ps.length){ toast(`Nenhum motorista com mais de 6 h extras no dia em ${hepNomeMes(HEP_COMP)}.`); return; }
+  HEP_REL_GERANDO = true; toast("⏳ Gerando o relatório...");
+  try{ await nfgCarregarPDF(); const doc = hepRelPDF(ps);
+    if(imprimir) await imprimirPDF(doc); else doc.save(`Hora_extra_motoristas_acima_6h_${HEP_COMP}.pdf`);
+  }catch(e){ console.warn(e); toast("⚠ Não foi possível gerar o relatório: " + (e.message || e)); }
+  finally{ HEP_REL_GERANDO = false; }
+};
+
 function hepPagina(){
   if(!HEP.carregado && !HEP.carregando){ HEP.carregando = true; setTimeout(()=>hepCarregar(), 0); }
   const cab = `<div class="page-head"><h2>⏱️ Hora Extra em horas</h2><p>Relatório de Extras Abonadas do ponto (Poliponto) · importe o PDF todo mês</p></div>`;
@@ -12881,6 +13002,7 @@ function hepPagina(){
         ${F.c ? ` · <b>${pos[F.mat]}º</b> de ${ls.length} no mês · ${totEq ? (hepTot(F.c)/totEq*100).toFixed(1).replace(".",",") : 0}% das horas da equipe` : ` · <b style="color:var(--green);">sem hora extra em ${hepNomeMes(HEP_COMP)}</b>`}</div>
       <button class="os-btn" onclick="hepLimparFoco()">✕ Ver todos</button></div>` : ""}
 
+    ${hepRelPainel(comps)}
     <div class="bl-cards" style="grid-template-columns:repeat(auto-fit, minmax(min(160px,100%),1fr));">
       ${card("⏱️", "#2F5DA8", F ? "Horas extras dele" : "Total de horas extras", hepH(tot), varP(tot, totAnt) || (F ? `de ${hepH(totEq)} da equipe` : `${ls.length} colaboradores`), F && tot >= HEP_LIMITE ? "var(--red)" : "")}
       ${card("🕐", "#E1971F", "Extra 50%", hepH(e50), `${tot ? (e50/tot*100).toFixed(0) : 0}% do total`)}
