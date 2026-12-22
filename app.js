@@ -12991,6 +12991,47 @@ window.hepRelatorio = async (imprimir) => {
   finally{ HEP_REL_GERANDO = false; }
 };
 
+// PDF da tabela "Consulta por colaborador": mesma ordem, mesma busca e mesmo filtro de datas da tela
+let HEP_CPDF = false;
+window.hepConsultaPDF = async () => {
+  if(HEP_CPDF) return;
+  const ls = hepDoMes(); if(!ls.length){ toast("Nada para exportar."); return; }
+  const ord = { total:(a,b)=>hepTot(b)-hepTot(a), e100:(a,b)=>b.e100-a.e100, nome:(a,b)=>a.nome.localeCompare(b.nome), adi:(a,b)=>(b.a50+b.a100)-(a.a50+a.a100) }[HEP_ORDEM] || ((a,b)=>hepTot(b)-hepTot(a));
+  const pos = Object.fromEntries([...ls].sort((a,b)=>hepTot(b)-hepTot(a)).map((c,i)=>[c.matricula, i+1]));
+  const q = nfSemAcento(HEP_BUSCA || ""), L = [...ls].sort(ord).filter(c=>!q || nfSemAcento(c.nome + " " + c.matricula).includes(q));
+  if(!L.length){ toast("Nenhum colaborador na busca."); return; }
+  HEP_CPDF = true; toast("⏳ Gerando o PDF...");
+  try{
+    await nfgCarregarPDF();
+    const { jsPDF } = window.jspdf, doc = new jsPDF({ unit:"mm", format:"a4" }), W = doc.internal.pageSize.getWidth(), M = 10;
+    const per = hepFiltro() ? { ini:hepFiltro().de, fim:hepFiltro().ate } : hepPeriodoComp();
+    const S = (k) => L.reduce((t,c)=>t+(typeof k==="function" ? k(c) : (c[k]||0)), 0);
+    const cab = () => { doc.setFillColor(208, 2, 27); doc.rect(0, 0, W, 4, "F");
+      doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.setTextColor(20, 20, 26); doc.text("AVANCE LOGÍSTICA INTEGRADA", M, 12);
+      doc.setFontSize(11); doc.setTextColor(208, 2, 27); doc.text(`Hora extra por colaborador — ${hepRotPeriodo()}`, M, 18);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(90, 90, 100);
+      doc.text(`Período: ${fmtDataBR(per.ini)} a ${fmtDataBR(per.fim)}${q ? `  ·  busca: "${HEP_BUSCA}"` : ""}`, M, 23);
+      doc.setFont("helvetica", "bold"); doc.setTextColor(20, 20, 26); doc.text(`${L.length} colaboradores  ·  ${hepH(S(hepTot))}`, W-M, 18, { align:"right" }); };
+    doc.autoTable({ startY:27, margin:{ left:M, right:M, top:27, bottom:12 }, theme:"striped", showFoot:"lastPage",
+      head:[["#", "Colaborador", "Matrícula", "50%", "100%", "Total", "Adic. noturno", "Dias", "Maior dia"]],
+      body:L.map(c=>{ const md = c.dias.reduce((m,d)=>d.total > (m?m.total:0) ? d : m, null);
+        return [`${pos[c.matricula]}º`, c.nome, c.matricula, hepH(c.e50), hepH(c.e100), hepH(hepTot(c)), hepH(c.a50 + c.a100), c.dias.filter(d=>d.total).length, md ? `${hepH(md.total)}  ${hepDM(md.data)}` : "—"]; }),
+      foot:[["", `Total (${L.length})`, "", hepH(S("e50")), hepH(S("e100")), hepH(S(hepTot)), hepH(S(c=>c.a50 + c.a100)), "", ""]],
+      styles:{ fontSize:8, cellPadding:1.6, textColor:[20,20,26], valign:"middle" },
+      headStyles:{ fillColor:[23,24,28], textColor:[255,255,255], fontStyle:"bold" }, footStyles:{ fillColor:[238,238,242], textColor:[20,20,26], fontStyle:"bold" },
+      alternateRowStyles:{ fillColor:[247,247,249] },
+      columnStyles:{ 0:{ cellWidth:9 }, 1:{ fontStyle:"bold" }, 2:{ cellWidth:18 }, 3:{ halign:"right", cellWidth:17 }, 4:{ halign:"right", cellWidth:17 }, 5:{ halign:"right", cellWidth:17, fontStyle:"bold" }, 6:{ halign:"right", cellWidth:20 }, 7:{ halign:"center", cellWidth:10 }, 8:{ halign:"right", cellWidth:24 } },
+      didParseCell:(c)=>{ if([3,4,5,6,8].includes(c.column.index)) c.cell.styles.halign = "right"; if(c.column.index === 7) c.cell.styles.halign = "center";
+        if(c.section === "body" && c.column.index === 5 && hepTot(L[c.row.index]) >= HEP_LIMITE) c.cell.styles.textColor = [208,2,27]; },
+      didDrawPage:cab });
+    const np = doc.internal.getNumberOfPages();
+    for(let i = 1; i <= np; i++){ doc.setPage(i); doc.setFont("helvetica", "normal"); doc.setFontSize(7.5); doc.setTextColor(140, 140, 150);
+      doc.text(`Fonte: Poliponto, Relatório de Extras Abonadas · Gerado em ${fmtDataBR(frotaHojeISO())} às ${frotaHora()}`, M, 290); doc.text(`Página ${i} de ${np}`, W-M, 290, { align:"right" }); }
+    doc.save(`Hora_extra_por_colaborador_${hepFiltro() ? hepRotPeriodo().replace(/\//g,"-").replace(/ a /,"_a_") : HEP_COMP}.pdf`);
+  }catch(e){ console.warn(e); toast("⚠ Não foi possível gerar o PDF: " + (e.message || e)); }
+  finally{ HEP_CPDF = false; }
+};
+
 function hepPagina(){
   if(!HEP.carregado && !HEP.carregando){ HEP.carregando = true; setTimeout(()=>hepCarregar(), 0); }
   const cab = `<div class="page-head"><h2>⏱️ Hora Extra em horas</h2><p>Relatório de Extras Abonadas do ponto (Poliponto) · importe o PDF todo mês</p></div>`;
@@ -13077,7 +13118,9 @@ function hepPagina(){
     <div class="panel">
       <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:10px; flex-wrap:wrap;">
         <div><h3 style="margin:0;">🔎 Consulta por colaborador</h3><div class="hint">Clique no nome para ver o extrato dia a dia. Clique no título da coluna para ordenar.</div></div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <input type="search" list="hep-nomes" placeholder="Buscar nome ou matrícula" value="${osEsc(HEP_BUSCA)}" oninput="hepFiltrar(this.value)" onchange="if(/\(\d{8}\)$/.test(this.value)) hepBuscarColab(this.value)" style="padding:8px 12px; border:1px solid var(--line); border-radius:8px; min-width:240px; font-family:inherit;">
+        <button class="os-btn" onclick="hepConsultaPDF()">📄 Exportar PDF</button></div>
       </div>
       <div style="overflow-x:auto; margin-top:10px;"><table class="nf-tab" id="hep-tab">
         <thead><tr><th>#</th><th style="cursor:pointer;" onclick="hepOrdenar('nome')">Colaborador${HEP_ORDEM==="nome"?" ▼":""}</th><th class="num">50%</th>${th("e100","100%")}${th("total","Total")}${th("adi","Adic. noturno")}<th class="num">Dias</th><th class="num">Maior dia</th></tr></thead>
