@@ -12738,6 +12738,7 @@ let HE_ABA = "reais";
 const HEP_LOCAL = "avance_he_ponto_v1";
 const HEP_LIMITE = 100 * 60;   // acima de 100 h no mês fica em destaque
 let HEP = { lista:[], carregado:false, carregando:false, erro:null }, HEP_COMP = null, HEP_SEL = null, HEP_BUSCA = "", HEP_ORDEM = "total", HEP_IMPORTANDO = false;
+let HEP_DE = null, HEP_ATE = null;   // filtro de dias dentro da competência (null = período inteiro do relatório)
 window.heSetAba = (a) => { HE_ABA = a; navigate("horaextra"); };
 const hepH = (min) => { min = Math.round(min||0); return `${Math.floor(min/60).toLocaleString("pt-BR")}h${String(min%60).padStart(2,"0")}`; };
 const hepTot = (c) => (c.e50||0) + (c.e100||0);
@@ -12788,7 +12789,7 @@ window.hepImportar = async (idInput) => {
       HEP.lista = HEP.lista.filter(x=>!velhos.includes(x)).concat(novos.map((n,i)=>({ ...n, id:"l"+Date.now()+i })));
       try{ localStorage.setItem(HEP_LOCAL, JSON.stringify(HEP.lista)); }catch(e){}
     }
-    HEP_COMP = r.fim.slice(0,7); HEP_SEL = null; HE_ABA = "horas";
+    HEP_COMP = r.fim.slice(0,7); HEP_SEL = null; HEP_DE = HEP_ATE = null; HE_ABA = "horas";
     toast(`✓ ${C.length} colaboradores importados (${fmtDataBR(r.ini)} a ${fmtDataBR(r.fim)})`);
     navigate("horaextra");
   }catch(e){
@@ -12797,7 +12798,7 @@ window.hepImportar = async (idInput) => {
   }finally{ HEP_IMPORTANDO = false; if(inp) inp.value = ""; }
 };
 
-window.hepSetComp = (m) => { HEP_COMP = m; const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y); };
+window.hepSetComp = (m) => { HEP_COMP = m; HEP_DE = HEP_ATE = null; const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y); };
 window.hepVer = (mat) => { HEP_SEL = mat; navigate("horaextra"); document.getElementById("hep-consulta")?.scrollIntoView({ behavior:"smooth", block:"start" }); };
 window.hepFecharConsulta = () => hepLimparFoco();
 window.hepOrdenar = (k) => { HEP_ORDEM = k; navigate("horaextra"); };
@@ -12823,7 +12824,38 @@ window.hepExcel = () => {
 };
 
 function hepComps(){ return [...new Set(HEP.lista.map(hepComp))].sort().reverse(); }
-function hepDoMes(comp){ comp = comp || HEP_COMP; return HEP.lista.filter(r=>hepComp(r)===comp); }
+function hepBruto(comp){ return HEP.lista.filter(r=>hepComp(r)===comp); }
+// período inteiro do relatório importado na competência
+function hepPeriodoComp(comp){ return hepBruto(comp || HEP_COMP).reduce((a,r)=>({ ini:!a.ini || r.periodo_ini < a.ini ? r.periodo_ini : a.ini, fim:!a.fim || r.periodo_fim > a.fim ? r.periodo_fim : a.fim }), {}); }
+// filtro De/Até ativo? (só vale se apertar o período do relatório)
+function hepFiltro(){
+  if(!HEP_DE && !HEP_ATE) return null;
+  const P = hepPeriodoComp(); if(!P.ini) return null;
+  const de = HEP_DE && HEP_DE > P.ini ? HEP_DE : P.ini, ate = HEP_ATE && HEP_ATE < P.fim ? HEP_ATE : P.fim;
+  return de === P.ini && ate === P.fim ? null : { de, ate, P };
+}
+const hep100 = (iso) => hepDow(iso) === 0 || NFE_FERIADOS.includes(iso.slice(5));   // domingo ou feriado = 100%
+/* Sem argumento: a competência escolhida, já com o filtro De/Até (se houver). Com o filtro, cada colaborador fica só com os
+   dias do intervalo; 50% e 100% saem dos dias (domingo/feriado = 100%) e o adicional noturno é proporcional às horas. */
+function hepDoMes(comp){
+  if(comp && comp !== HEP_COMP) return hepBruto(comp);
+  const L = hepBruto(HEP_COMP), f = hepFiltro(); if(!f) return L;
+  return L.map(r=>{
+    const dias = r.dias.filter(d=>d.data >= f.de && d.data <= f.ate);
+    const e100 = dias.filter(d=>hep100(d.data)).reduce((t,d)=>t+(d.total||0), 0), e50 = dias.reduce((t,d)=>t+(d.total||0), 0) - e100;
+    const todos = r.dias.reduce((t,d)=>t+(d.total||0), 0), k = todos ? (e50+e100)/todos : 0;
+    return { ...r, periodo_ini:r.periodo_ini > f.de ? r.periodo_ini : f.de, periodo_fim:r.periodo_fim < f.ate ? r.periodo_fim : f.ate, dias, e50, e100, a50:Math.round((r.a50||0)*k), a100:Math.round((r.a100||0)*k) };
+  }).filter(r=>r.e50 + r.e100 > 0);
+}
+// "Dez/2026" ou, com filtro, "05/12/2026" / "01/12/2026 a 10/12/2026"
+function hepRotPeriodo(){ const f = hepFiltro(); return !f ? hepNomeMes(HEP_COMP) : f.de === f.ate ? fmtDataBR(f.de) : `${fmtDataBR(f.de)} a ${fmtDataBR(f.ate)}`; }
+window.hepSetPeriodo = (qual, v) => {
+  const P = hepPeriodoComp(); if(!v) v = null;
+  if(v && (v < P.ini || v > P.fim)){ toast(`Escolha uma data entre ${fmtDataBR(P.ini)} e ${fmtDataBR(P.fim)}.`); v = null; }
+  if(qual === "de") HEP_DE = v; else if(qual === "ate") HEP_ATE = v; else if(qual === "dia"){ HEP_DE = HEP_ATE = v; } else { HEP_DE = HEP_ATE = null; }
+  if(HEP_DE && HEP_ATE && HEP_DE > HEP_ATE){ if(qual === "de") HEP_ATE = HEP_DE; else HEP_DE = HEP_ATE; }
+  HEP_SEL = null; const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y);
+};
 // semanas (seg–dom) com as horas dos dias
 function hepSemanas(ls){
   const por = {};
@@ -12879,7 +12911,7 @@ function hepRelPessoas(){
 window.hepRelMarcar = (mat, v) => { HEP_REL_MARCA[mat] = v; try{ localStorage.setItem(HEP_REL_LOCAL, JSON.stringify(HEP_REL_MARCA)); }catch(e){}
   const r = document.getElementById("hep-rel-res"); if(r) r.innerHTML = hepRelResumo(hepRelPessoas()); };
 function hepRelResumo(ps){ const on = ps.filter(p=>p.entra);
-  return `<b>${on.length}</b> motorista(s) com mais de 6 h extras em algum dia de <b>${hepNomeMes(HEP_COMP)}</b> · <b>${on.reduce((t,p)=>t+p.acima.length, 0)}</b> ocorrência(s)`; }
+  return `<b>${on.length}</b> motorista(s) com mais de 6 h extras em algum dia de <b>${hepRotPeriodo()}</b> · <b>${on.reduce((t,p)=>t+p.acima.length, 0)}</b> ocorrência(s)`; }
 function hepRelPainel(comps){
   // as funções vêm do Organograma: carrega uma vez e redesenha
   if(!ORG.carregado && !ORG.carregando) orgCarregar().then(()=>{ if(document.getElementById("hep-rel")){ const y = window.scrollY; navigate("horaextra"); window.scrollTo(0, y); } });
@@ -12907,7 +12939,7 @@ function hepRelPDF(ps){
   const fds = (d) => [0,6].includes(hepDow(d)), ocor = ps.reduce((t,p)=>t+p.acima.length, 0), horas = ps.reduce((t,p)=>t+p.horas, 0);
   const cab = (sub) => { doc.setFillColor(208, 2, 27); doc.rect(0, 0, W, 4, "F");
     doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.setTextColor(20, 20, 26); doc.text("AVANCE LOGÍSTICA INTEGRADA", M, 12);
-    doc.setFontSize(11); doc.setTextColor(208, 2, 27); doc.text(`Motoristas com mais de 6 horas extras no dia — ${hepNomeMes(HEP_COMP)}`, M, 18);
+    doc.setFontSize(11); doc.setTextColor(208, 2, 27); doc.text(`Motoristas com mais de 6 horas extras no dia — ${hepRotPeriodo()}`, M, 18);
     doc.setFont("helvetica", "normal"); doc.setFontSize(8.5); doc.setTextColor(90, 90, 100); doc.text(sub, M, 23);
     doc.text(`Período do ponto: ${fmtDataBR(ini)} a ${fmtDataBR(fim)}`, W-M, 12, { align:"right" });
     doc.setFont("helvetica", "bold"); doc.setTextColor(20, 20, 26); doc.text(`${ps.length} motoristas  ·  ${ocor} ocorrências  ·  ${hepH(horas)}`, W-M, 18, { align:"right" }); };
@@ -12951,10 +12983,10 @@ function hepRelPDF(ps){
 window.hepRelatorio = async (imprimir) => {
   if(HEP_REL_GERANDO) return;
   const ps = hepRelPessoas().filter(p=>p.entra);
-  if(!ps.length){ toast(`Nenhum motorista com mais de 6 h extras no dia em ${hepNomeMes(HEP_COMP)}.`); return; }
+  if(!ps.length){ toast(`Nenhum motorista com mais de 6 h extras no dia em ${hepRotPeriodo()}.`); return; }
   HEP_REL_GERANDO = true; toast("⏳ Gerando o relatório...");
   try{ await nfgCarregarPDF(); const doc = hepRelPDF(ps);
-    if(imprimir) await imprimirPDF(doc); else doc.save(`Hora_extra_motoristas_acima_6h_${HEP_COMP}.pdf`);
+    if(imprimir) await imprimirPDF(doc); else doc.save(`Hora_extra_motoristas_acima_6h_${hepFiltro() ? hepRotPeriodo().replace(/\//g,"-").replace(/ a /,"_a_") : HEP_COMP}.pdf`);
   }catch(e){ console.warn(e); toast("⚠ Não foi possível gerar o relatório: " + (e.message || e)); }
   finally{ HEP_REL_GERANDO = false; }
 };
@@ -12970,8 +13002,9 @@ function hepPagina(){
     <p>Importe o PDF <b>"Relatório de Extras Abonadas"</b> do Poliponto. O sistema lê os dias, os horários e os totais de cada colaborador.</p>
     <div style="margin-top:14px;">${importar("hep-file0", "📥 Importar PDF do ponto")}</div></div></div>`;
   if(!HEP_COMP || !comps.includes(HEP_COMP)) HEP_COMP = comps[0];
-  const ls = hepDoMes(), ant = comps[comps.indexOf(HEP_COMP)+1], lsAnt = ant ? hepDoMes(ant) : [];
-  const per = ls.reduce((a,r)=>({ ini:!a.ini || r.periodo_ini < a.ini ? r.periodo_ini : a.ini, fim:!a.fim || r.periodo_fim > a.fim ? r.periodo_fim : a.fim }), {});
+  const filtro = hepFiltro(), P = hepPeriodoComp();
+  const ls = hepDoMes(), ant = filtro ? null : comps[comps.indexOf(HEP_COMP)+1], lsAnt = ant ? hepDoMes(ant) : [];
+  const per = filtro ? { ini:filtro.de, fim:filtro.ate } : P;
   const s = (L, k) => L.reduce((t,c)=>t+(typeof k==="function" ? k(c) : (c[k]||0)), 0);
   const F = hepFoco(ls), base = F ? (F.c ? [F.c] : []) : ls, baseAnt = F ? lsAnt.filter(c=>c.matricula===F.mat) : lsAnt;
   const totEq = s(ls, hepTot);
@@ -12990,7 +13023,10 @@ function hepPagina(){
     <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:10px; flex-wrap:wrap; margin:-6px 0 14px;">
       <div style="display:flex; gap:10px; align-items:flex-end; flex-wrap:wrap;">
         <label class="frota-data">Competência <select onchange="hepSetComp(this.value)">${comps.map(m=>`<option value="${m}" ${m===HEP_COMP?"selected":""}>${hepNomeMes(m)}</option>`).join("")}</select></label>
-        <span class="hint" style="margin:0 0 6px;">Período do relatório: <b>${fmtDataBR(per.ini)} a ${fmtDataBR(per.fim)}</b></span>
+        <label class="frota-data">De <input type="date" value="${per.ini}" min="${P.ini}" max="${P.fim}" onchange="hepSetPeriodo('de', this.value)"></label>
+        <label class="frota-data">Até <input type="date" value="${per.fim}" min="${P.ini}" max="${P.fim}" onchange="hepSetPeriodo('ate', this.value)"></label>
+        ${filtro ? `<button class="os-btn" style="margin-bottom:1px;" onclick="hepSetPeriodo('todos')">↺ Mês inteiro</button>` : ""}
+        <span class="hint" style="margin:0 0 6px;">${filtro ? `Filtrando <b>${filtro.de === filtro.ate ? `só o dia ${fmtDataBR(filtro.de)}` : `${fmtDataBR(filtro.de)} a ${fmtDataBR(filtro.ate)}`}</b> · relatório importado: ${fmtDataBR(P.ini)} a ${fmtDataBR(P.fim)}` : `Período do relatório: <b>${fmtDataBR(P.ini)} a ${fmtDataBR(P.fim)}</b>`}</span>
       </div>
       <div style="display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap;">
         <label class="frota-data">👤 Colaborador <input list="hep-nomes" placeholder="Todos — digite um nome" value="${F ? osEsc(`${F.nome} (${F.mat})`) : ""}" onchange="hepBuscarColab(this.value)" style="min-width:250px;">
@@ -13003,6 +13039,7 @@ function hepPagina(){
       <button class="os-btn" onclick="hepLimparFoco()">✕ Ver todos</button></div>` : ""}
 
     ${hepRelPainel(comps)}
+    ${filtro ? `<div class="hint" style="margin:-6px 0 10px;">🔎 Com o filtro de datas, as horas vêm dos dias do ponto: domingos e feriados contam como 100% e os demais como 50%. O adicional noturno é proporcional.</div>` : ""}
     <div class="bl-cards" style="grid-template-columns:repeat(auto-fit, minmax(min(160px,100%),1fr));">
       ${card("⏱️", "#2F5DA8", F ? "Horas extras dele" : "Total de horas extras", hepH(tot), varP(tot, totAnt) || (F ? `de ${hepH(totEq)} da equipe` : `${ls.length} colaboradores`), F && tot >= HEP_LIMITE ? "var(--red)" : "")}
       ${card("🕐", "#E1971F", "Extra 50%", hepH(e50), `${tot ? (e50/tot*100).toFixed(0) : 0}% do total`)}
